@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Compute Workbench</title>
+  <link rel="icon" href="/mark.svg">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/style.css?v=20261222.4">
+</head>
+<body>
+  <div id="login" class="overlay hidden">
+    <section class="login-card">
+      <div class="login-art">
+        <div class="brand"><img src="/mark.svg" alt="">Compute <span>Workbench</span></div>
+        <img class="stack" src="/stack.svg" alt="">
+        <div class="login-stats" id="login-stats"></div>
+      </div>
+      <form id="login-form">
+        <div class="small-brand"><img src="/mark.svg" alt="">Compute Workbench</div>
+        <h1>登录工作台</h1>
+        <p>连接你的算力设备和 tmux 工作区</p>
+        <label for="token">访问令牌</label>
+        <div class="input-wrap">
+          <i data-icon="key"></i>
+          <input id="token" type="password" autocomplete="current-password" placeholder="请输入访问令牌" autofocus required>
+          <button type="button" id="reveal" class="icon-button" aria-label="显示令牌" title="显示令牌"><i data-icon="eye"></i></button>
+        </div>
+        <button type="submit" class="primary">登录<i data-icon="arrow"></i></button>
+        <div id="login-error" class="error" role="alert"></div>
+        <small id="gateway-note"><i data-icon="network"></i><span id="gateway-address"></span></small>
+      </form>
+    </section>
+  </div>
+  <div id="app" class="hidden">
+    <header class="topbar">
+      <div class="brand"><img src="/mark.svg" alt="">Compute <span>Workbench</span></div>
+      <div class="top-tools">
+        <nav aria-label="工作台视图">
+          <button id="workspace-tab" aria-pressed="true"><i data-icon="terminal"></i>终端工作区</button>
+          <button id="monitor-tab" aria-pressed="false"><i data-icon="chart"></i>资源监控</button>
+          <button id="files-open" title="跨设备文件传输"><i data-icon="files"></i>文件互传</button>
+        </nav>
+        <div class="top-right">
+          <button id="quick-search" title="搜索设备和工作区" aria-label="搜索设备和工作区"><i data-icon="search"></i><span>搜索设备或工作区</span><kbd>Ctrl K</kbd></button>
+          <div class="connection-info" title="浏览器到网关的往返时间"><span id="connection-state" class="connection offline">未连接</span><span id="latency"></span></div>
+          <button class="icon-button" id="toggle-theme" title="切换主题" aria-label="切换主题"><i data-icon="sun"></i></button>
+        </div>
+      </div>
+    </header>
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="side-title"><span title="拖动设备调整顺序">算力设备</span><span id="device-count"></span></div>
+        <div id="device-list" class="device-list"></div>
+        <div class="fleet"><i data-icon="layers"></i><div><strong id="gpu-total"></strong><small id="session-total"></small></div></div>
+      </aside>
+      <div class="divider" id="resize-devices" role="separator" tabindex="0" aria-orientation="vertical" aria-label="设备栏宽度" aria-controls="device-list" title="拖动调整设备栏宽度，双击还原"></div>
+      <main class="content">
+        <div id="empty-state" class="empty-state">等待设备上线…</div>
+        <div id="device-detail" class="hidden">
+          <div class="device-header">
+            <div class="identity">
+              <div class="headline"><h1 id="device-title"></h1><span id="device-status"></span></div>
+              <div id="device-subtitle"></div>
+            </div>
+            <div class="device-actions">
+              <button id="toggle-metrics" aria-controls="metrics" aria-label="收起指标" title="收起指标"><i data-icon="collapse"></i></button>
+              <button id="open-shell" title="新开临时 Shell，断开后结束"><i data-icon="terminal"></i>打开终端</button>
+              <button id="new-tmux" class="primary" title="新建可随时接回的工作区"><i data-icon="plus"></i>新建 tmux</button>
+            </div>
+          </div>
+          <div class="metrics" id="metrics" aria-label="设备概览"></div>
+          <div class="work-area" id="workspace">
+            <aside class="sessions-panel panel">
+              <div class="session-header panel-header">
+                <i data-icon="layers"></i><strong><span>tmux </span>工作区</strong><span id="session-count" class="count"></span>
+                <button id="add-session" class="icon-button" aria-label="新建工作区" title="新建工作区"><i data-icon="plus"></i></button>
+                <button id="refresh-sessions" class="icon-button" aria-label="刷新工作区" title="刷新工作区"><i data-icon="refresh"></i></button>
+              </div>
+              <div id="session-list" class="session-list"></div>
+            </aside>
+            <div class="divider" id="resize-sessions" role="separator" tabindex="0" aria-orientation="vertical" aria-label="工作区栏宽度" aria-controls="session-list" title="拖动调整工作区栏宽度，双击还原"></div>
+            <section class="terminal-panel panel">
+              <div class="terminal-toolbar">
+                <div class="terminal-tabs" id="terminal-tabs"></div>
+                <button id="add-shell" class="icon-button" title="打开临时终端" aria-label="打开临时终端"><i data-icon="plus"></i></button>
+                <button id="select-mode" aria-label="划选复制" aria-pressed="true"><i data-icon="select"></i><span>划选复制</span></button>
+                <button id="copy-selection" class="icon-button" aria-label="复制选区" title="复制选区"><i data-icon="copy"></i></button>
+                <button id="expand-terminal" class="icon-button" title="放大终端" aria-label="放大终端" aria-pressed="false" disabled><i data-icon="expand"></i></button>
+              </div>
+              <div id="terminal-empty" class="terminal-empty">
+                <img src="/stack.svg" alt="">
+                <h2>选择一个工作区</h2>
+                <p>接入已有的 tmux 会话，或直接打开临时终端</p>
+                <button class="shortcut" id="jump"><i data-icon="search"></i>快速切换<kbd>Ctrl K</kbd></button>
+              </div>
+              <div id="terminal-stack"></div>
+              <span id="copy-status" role="status" aria-live="polite"></span>
+              <div class="terminal-footer">
+                <span class="footer-host"><i data-icon="server"></i><span id="footer-host"></span></span>
+                <span id="terminal-info"></span>
+                <span id="terminal-hint"></span>
+                <span id="last-update" title="上次采样时间"></span>
+              </div>
+            </section>
+          </div>
+          <div id="monitor" class="hidden">
+            <div class="section-title"><i data-icon="gpu"></i>显卡详情<span class="count" id="gpu-count"></span><small id="sample-time"></small></div>
+            <div id="gpu-cards" class="gpu-grid"></div>
+            <section class="process-panel panel">
+              <div class="panel-header">
+                <i data-icon="activity"></i><strong>任务与进程</strong><span id="process-count" class="count"></span>
+                <input type="search" id="process-filter" placeholder="进程名或 PID" aria-label="筛选进程">
+              </div>
+              <div id="process-list"></div>
+            </section>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <dialog id="create-dialog">
+    <form id="create-form">
+      <div class="dialog-title"><i data-icon="layers"></i><h2>新建 tmux</h2><span id="create-host" class="count"></span></div>
+      <label for="session-name">工作区名称</label>
+      <input id="session-name" autocomplete="off" required maxlength="64" autofocus>
+      <p class="muted">可用中英文、数字、下划线和短横线。关闭网页后仍可接回。</p>
+      <div class="device-actions">
+        <button type="button" id="cancel-create">取消</button>
+        <button type="submit" class="primary">创建并连接</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="end-dialog" aria-labelledby="end-title">
+    <div class="dialog-title"><i data-icon="stop"></i><h2 id="end-title">结束 tmux 工作区？</h2></div>
+    <strong id="end-name" dir="auto"></strong>
+    <p id="end-count"></p>
+    <p>将关闭此会话的所有窗口，正在运行的任务可能中断，无法撤销。只想断开连接，请关闭终端标签。</p>
+    <p id="end-error" role="alert"></p>
+    <div class="device-actions">
+      <button id="cancel-end" autofocus>取消</button>
+      <button id="confirm-end">结束工作区</button>
+    </div>
+  </dialog>
+  <dialog id="files-dialog" aria-label="文件互传">
+    <header class="dialog-title"><i data-icon="files"></i><h2>文件互传</h2>
+      <button id="files-close" class="icon-button" aria-label="关闭"><i data-icon="close"></i></button>
+    </header>
+    <div id="file-panes"></div>
+    <div id="file-footer">
+      <div class="file-feedback"><p id="file-status" role="status">选取左侧文件，复制到右侧目录</p><progress id="file-progress" class="hidden"></progress></div>
+      <button id="files-swap" class="icon-button" title="交换设备和目录" aria-label="交换设备和目录"><i data-icon="swap"></i></button>
+      <button id="files-copy" class="primary" disabled>复制到目标</button>
+      <button id="files-cancel" class="hidden">取消传输</button>
+    </div>
+    <small>默认从账号主目录开始，仅显示非隐藏目录和普通文件。同名文件不覆盖。传输期间请保持网页打开。</small>
+  </dialog>
+  <dialog id="finder" aria-label="搜索设备和工作区">
+    <div class="finder-head"><i data-icon="search"></i><input type="search" id="find" placeholder="搜索全部设备和工作区…" autocomplete="off" aria-label="搜索" autofocus><button class="icon-button" aria-label="关闭" id="cancel-find"><i data-icon="close"></i></button></div>
+    <div id="results"></div>
+    <div class="finder-help"><kbd>↑</kbd><kbd>↓</kbd> 选择 <kbd>Enter</kbd> 打开 <kbd>Esc</kbd> 关闭</div>
+  </dialog>
+  <dialog id="manual-copy" aria-label="手动复制">
+    <p>浏览器未允许直接复制。请用系统复制快捷键复制下方文字。</p>
+    <textarea aria-label="已选中的终端文字" readonly spellcheck="false"></textarea>
+    <button class="primary" type="button">完成</button>
+  </dialog>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/app.js?v=20261222.4"></script>
+</body>
+</html>

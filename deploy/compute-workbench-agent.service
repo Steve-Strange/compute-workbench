@@ -1,0 +1,18 @@
+[Unit]
+Description=Compute Workbench host connector
+After=network-online.target tmux.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/compute-workbench
+EnvironmentFile=%h/.config/compute-workbench/agent.env
+ExecStart=%h/compute-workbench/workbench agent
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+# Connect to the same /tmp/tmux-UID/default as the user's SSH shell.
+PrivateTmp=false
+
+[Install]
+WantedBy=default.target

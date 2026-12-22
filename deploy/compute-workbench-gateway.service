@@ -1,0 +1,17 @@
+[Unit]
+Description=Compute Workbench gateway
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/compute-workbench
+EnvironmentFile=%h/.config/compute-workbench/gateway.env
+ExecStart=%h/compute-workbench/workbench gateway
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

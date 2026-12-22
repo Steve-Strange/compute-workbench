@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 284" fill="none">
+  <defs>
+    <linearGradient id="face" x2="0.9" y2="1">
+      <stop stop-color="#25636d"/><stop offset=".55" stop-color="#164952"/><stop offset="1" stop-color="#122f46"/>
+    </linearGradient>
+    <linearGradient id="side">
+      <stop stop-color="#16454d"/><stop offset=".48" stop-color="#0a242e"/><stop offset=".52" stop-color="#103741"/><stop offset="1" stop-color="#0b202e"/>
+    </linearGradient>
+    <linearGradient id="rim">
+      <stop stop-color="#5bafbb"/><stop offset=".47" stop-color="#7fffdc"/><stop offset="1" stop-color="#429bba"/>
+    </linearGradient>
+    <linearGradient id="wire">
+      <stop stop-color="#347990" stop-opacity="0"/><stop offset=".5" stop-color="#5fddcc"/><stop offset="1" stop-color="#347990" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo">
+      <stop stop-color="#24d6b1" stop-opacity=".34"/><stop offset="1" stop-color="#2e9fbd" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="b"><feGaussianBlur stdDeviation="4"/></filter>
+    <path id="top" d="M146 97Q136 92 146 87L240 40Q250 35 260 40L354 87Q364 92 354 97L260 144Q250 149 240 144Z"/>
+    <g id="layer" stroke-linejoin="round">
+      <path d="M141 92V111Q141 115 146 117L240 164Q250 169 260 164L354 117Q359 115 359 111V92L250 145Z" fill="url(#side)" stroke="#428797"/>
+      <path d="M250 147V166M255 145V164M245 145V164" stroke="#94faed" opacity=".26"/>
+      <path d="m161 115 18 9m6 3 4 2m7 3 4 2" stroke="#63f5d3" stroke-width="3" stroke-linecap="round"/>
+      <path d="m284 140 54-27" stroke="#0b1c2c" stroke-width="6" stroke-linecap="round"/>
+      <path d="m284 140 54-27" stroke="#56b5c1" stroke-width="4" stroke-dasharray="2 4"/>
+      <use href="#top" fill="url(#face)" stroke="url(#rim)" stroke-width="1.8"/>
+    </g>
+    <g id="node"><circle r="10" fill="#32e9c2" opacity=".2" filter="url(#b)"/><circle r="3" fill="#77f8d3" stroke="#c0fffb" stroke-width=".7"/></g>
+  </defs>
+  <ellipse cx="250" cy="143" rx="216" ry="142" fill="url(#halo)"/>
+  <g stroke="url(#wire)" stroke-width="1.25">
+    <path d="m0 100 96 48h43l80 40m281-88-96 48h-43l-80 40M3 173h76l90-45m328 45h-76l-90-45M36 58h60l90 45m278-45h-60l-90 45"/>
+    <path d="m15 250 125-62h42l58-29m245 91-125-62h-42l-58-29M65 240h80l93-47m197 47h-80l-93-47"/>
+    <path d="M60 16 462 217m-22-201L38 217M35 0l430 215M465 0 35 215" opacity=".34" stroke-dasharray="4 6"/>
+  </g>
+  <use href="#node" x="96" y="148"/><use href="#node" x="404" y="58"/><use href="#node" x="392" y="204"/>
+  <circle cx="108" cy="64" r="2.5" fill="#57bcd2"/><circle cx="421" cy="173" r="2.5" fill="#57bcd2"/><circle cx="140" cy="188" r="2.5" fill="#57bcd2"/>
+  <use href="#top" transform="translate(0 99)" stroke="#387884" opacity=".7" stroke-dasharray="4 5"/>
+  <use href="#layer" y="78"/><use href="#top" transform="translate(0 71)" filter="url(#b)" stroke="#46ffca" stroke-width="5" opacity=".6"/>
+  <use href="#layer" y="39"/><use href="#top" transform="translate(0 32)" filter="url(#b)" stroke="#46ffca" stroke-width="5" opacity=".6"/>
+  <use href="#layer"/>
+  <use href="#top" transform="translate(30 11) scale(.88)" stroke="#84ffdf" opacity=".27"/>
+  <path id="prompt" d="M221 72l23 16-23 16m31 0h26" stroke="#a2ffe8" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <use href="#prompt" filter="url(#b)" opacity=".85"/>
+</svg>

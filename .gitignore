@@ -1,0 +1,32 @@
+# Local settings and credentials
+.env
+.env.*
+*.env
+*.env.*
+!.env.example
+!*.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+.ssh/
+secrets/
+configs/local/
+deploy/local/
+
+# Output and state
+/workbench
+/bin/
+/dist/
+/.runtime/
+/.quickstart.*/
+*.log
+*.test
+coverage.out
+tabs.json
+.DS_Store
+.idea/
+.vscode/

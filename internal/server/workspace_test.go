@@ -1,0 +1,133 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"compute-workbench/internal/agent"
+	"compute-workbench/internal/protocol"
+	"github.com/gorilla/websocket"
+)
+
+func TestSharedTabsAndFiles(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("WORKBENCH_FILE_ROOT", root)
+	if err := os.Mkdir(root+"/out", 0700); err != nil {
+		t.Fatal(err)
+	}
+	data := bytes.Repeat([]byte("hello世界\x00"), 100000)
+	if err := os.WriteFile(root+"/样例.bin", data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(root, root+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Token: "test-only", TabFile: root + "/.tabs.json"}
+	s := New(cfg)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/agent/ws", s.handleAgentWebSocket)
+	mux.HandleFunc("/api/agent/file", s.handleFileStream)
+	mux.HandleFunc("/api/ws", s.handleBrowserWebSocket)
+	ts := httptest.NewServer(mux)
+	defer ts.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	base := "ws" + strings.TrimPrefix(ts.URL, "http")
+	for _, id := range []string{"one", "two"} {
+		a := agent.New(agent.Config{GatewayURL: base + "/api/agent/ws", DeviceID: id, Token: cfg.Token})
+		go a.Run(ctx)
+	}
+	for i := 0; i < 300; i++ {
+		s.mu.RLock()
+		count := len(s.agents)
+		s.mu.RUnlock()
+		if count == 2 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	dial := func() *websocket.Conn {
+		c, _, e := websocket.DefaultDialer.Dial(base+"/api/ws", http.Header{"Cookie": {loginCookie(t, s)}, "Origin": {ts.URL}})
+		if e != nil {
+			t.Fatal(e)
+		}
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	receive := func(c *websocket.Conn, kind string) protocol.Message {
+		c.SetReadDeadline(time.Now().Add(10 * time.Second))
+		for {
+			var m protocol.Message
+			if err := c.ReadJSON(&m); err != nil {
+				t.Fatal(err)
+			}
+			if m.Type == kind {
+				return m
+			}
+		}
+	}
+	a, b := dial(), dial()
+	receive(a, "state")
+	receive(b, "state")
+	update := protocol.Message{Type: "tab_add", DeviceID: "one", Session: "demo"}
+	a.WriteJSON(update)
+	receive(b, "tabs")
+	a.WriteJSON(update)
+	restored := New(cfg)
+	if len(restored.tabs.Items) != 1 || restored.tabs.Items[0].Session != "demo" {
+		t.Fatal("tabs not persisted")
+	}
+	update.Type = "tab_remove"
+	b.WriteJSON(update)
+	receive(b, "tabs")
+	if len(New(cfg).tabs.Items) != 0 {
+		t.Fatal("tab removal not persisted")
+	}
+	spec := &protocol.FileSpec{Path: "", Target: "two", Dir: "out"}
+	request := func(kind string) protocol.Message {
+		if err := a.WriteJSON(protocol.Message{Type: kind, File: spec, RequestID: newTicket(), DeviceID: "one"}); err != nil {
+			t.Fatal(err)
+		}
+		return receive(a, "file_result")
+	}
+	if result := request("file_list"); result.Error != "" || len(result.Payload.([]any)) != 2 {
+		t.Fatal(result.Error)
+	}
+	for _, bad := range []string{"..", "/tmp", "link", ".ssh", "out/.."} {
+		spec.Path = bad
+		if request("file_list").Error == "" {
+			t.Fatal("unexpected path", bad)
+		}
+	}
+	spec.Path = "样例.bin"
+	spec.Size = int64(len(data))
+	if res := request("file_copy"); res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	got, err := os.ReadFile(root + "/out/样例.bin")
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatal("copy mismatch", err)
+	}
+	if res := request("file_copy"); res.Error == "" {
+		t.Fatal("overwrote destination")
+	}
+	os.WriteFile(root+"/empty", nil, 0600)
+	spec.Path = "empty"
+	spec.Size = 0
+	if res := request("file_copy"); res.Error != "" {
+		t.Fatal(res.Error)
+	}
+	if info, err := os.Stat(root + "/out/empty"); err != nil || info.Size() != 0 {
+		t.Fatal("missing empty file")
+	}
+	if files, _ := filepath.Glob(root + "/out/.cwb-part-*"); len(files) != 0 {
+		t.Fatal("left partial files")
+	}
+}

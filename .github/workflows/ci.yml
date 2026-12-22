@@ -1,0 +1,22 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Install tmux
+        run: sudo apt-get update && sudo apt-get install -y tmux
+      - run: go mod verify
+      - run: go build ./cmd/workbench
+      - run: go test -race ./...
+      - run: go vet ./...
+      - run: node --check web/app.js
+      - run: bash -n scripts/quickstart.sh
