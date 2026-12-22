@@ -147,8 +147,6 @@ fontLarger.onclick = () => setTerminalFontSize(terminalFontSize + 1);
 renderFontSize();
 
 const tmuxResizeHandles = $('tmux-resize-handles');
-const tmuxResizeX = $('tmux-resize-x');
-const tmuxResizeY = $('tmux-resize-y');
 const tmuxResizeKeys = {
   left: '\x1b[1;5D',
   right: '\x1b[1;5C',
@@ -162,6 +160,48 @@ function sendTmuxResize(t, direction, cells) {
   const step = '\x02' + key;
   send({type:'terminal_input', terminal_id:t.id, data:step.repeat(Math.min(24, Math.abs(cells)))});
 }
+const verticalBorderGlyphs = new Set('│┃║╎╏');
+const verticalJunctionGlyphs = new Set('┼├┤┬┴╋┣┫╠╣╬');
+const horizontalBorderGlyphs = new Set('─━═╌╍┄┅┈┉╴╶');
+const horizontalJunctionGlyphs = new Set('┼├┤╋┣┫╠╣╬');
+let tmuxResizeFrame = 0;
+
+function terminalRows(t) {
+  const cols = t.xterm.cols;
+  return [...t.outputNode.querySelectorAll('.xterm-rows > div')].slice(0, t.xterm.rows).map((node) => {
+    const chars = Array.from(node.textContent || '').slice(0, cols);
+    while (chars.length < cols) chars.push(' ');
+    return chars;
+  });
+}
+
+function tmuxSplitPositions(t) {
+  const rows = terminalRows(t);
+  if (!rows.length || !t.xterm.cols) return {vertical:[], horizontal:[]};
+  const verticalColumns = [];
+  const minimumVerticalScore = Math.max(3, Math.min(8, Math.floor(rows.length * .1)));
+  for (let column = 0; column < t.xterm.cols; column++) {
+    let score = 0;
+    for (const row of rows) {
+      if (verticalBorderGlyphs.has(row[column]) || verticalJunctionGlyphs.has(row[column])) score++;
+    }
+    if (score >= minimumVerticalScore) verticalColumns.push(column);
+  }
+  const vertical = [];
+  for (const column of verticalColumns) {
+    if (!vertical.length || column > vertical[vertical.length - 1] + 1) vertical.push(column);
+    else vertical[vertical.length - 1] = Math.round((vertical[vertical.length - 1] + column) / 2);
+  }
+  const horizontal = [];
+  const minimumHorizontalDashes = Math.max(4, Math.min(8, Math.floor(t.xterm.cols / 8)));
+  rows.forEach((row, index) => {
+    const dashes = row.filter((char) => horizontalBorderGlyphs.has(char)).length;
+    const junction = row.some((char) => horizontalJunctionGlyphs.has(char));
+    if (dashes >= minimumHorizontalDashes && junction) horizontal.push(index);
+  });
+  return {vertical, horizontal};
+}
+
 function bindTmuxResizeHandle(handle, axis) {
   handle.onpointerdown = (event) => {
     if (event.button !== 0) return;
@@ -169,8 +209,8 @@ function bindTmuxResizeHandle(handle, axis) {
     const screen = t?.outputNode.querySelector('.xterm-screen');
     if (!t?.session || t.ended || !screen) return;
     const rect = screen.getBoundingClientRect();
-    const cell = axis === 'x' ? rect.width / t.xterm.cols : rect.height / t.xterm.rows;
-    if (!Number.isFinite(cell) || cell <= 0) return;
+    const cellSize = axis === 'x' ? rect.width / t.xterm.cols : rect.height / t.xterm.rows;
+    if (!Number.isFinite(cellSize) || cellSize <= 0) return;
     event.preventDefault();
     handle.setPointerCapture?.(event.pointerId);
     handle.classList.add('dragging');
@@ -182,9 +222,9 @@ function bindTmuxResizeHandle(handle, axis) {
       frame = 0;
       carry += pending;
       pending = 0;
-      const cells = carry > 0 ? Math.floor(carry / cell) : Math.ceil(carry / cell);
+      const cells = carry > 0 ? Math.floor(carry / cellSize) : Math.ceil(carry / cellSize);
       if (!cells) return;
-      carry -= cells * cell;
+      carry -= cells * cellSize;
       if (axis === 'x') sendTmuxResize(t, cells > 0 ? 'right' : 'left', cells);
       else sendTmuxResize(t, cells > 0 ? 'down' : 'up', cells);
     };
@@ -204,17 +244,63 @@ function bindTmuxResizeHandle(handle, axis) {
       handle.onpointermove = null;
       handle.onpointerup = null;
       handle.onpointercancel = null;
+      scheduleTmuxResizeUpdate(t);
     };
     handle.onpointermove = move;
     handle.onpointerup = finish;
     handle.onpointercancel = finish;
   };
 }
-bindTmuxResizeHandle(tmuxResizeX, 'x');
-bindTmuxResizeHandle(tmuxResizeY, 'y');
+
 function updateTmuxResizeHandles() {
   const t = state.terminals.get(state.activeTerminal);
-  tmuxResizeHandles.classList.toggle('hidden', !t?.session || t.ended);
+  if (tmuxResizeHandles.querySelector('.dragging')) return;
+  tmuxResizeHandles.replaceChildren();
+  const screen = t?.outputNode.querySelector('.xterm-screen');
+  if (!t?.session || t.ended || !screen || !t.xterm.cols || !t.xterm.rows) {
+    tmuxResizeHandles.classList.add('hidden');
+    return;
+  }
+  const splits = tmuxSplitPositions(t);
+  if (!splits.vertical.length && !splits.horizontal.length) {
+    tmuxResizeHandles.classList.add('hidden');
+    return;
+  }
+  tmuxResizeHandles.classList.remove('hidden');
+  const screenRect = screen.getBoundingClientRect();
+  const hostRect = tmuxResizeHandles.getBoundingClientRect();
+  const cellWidth = screenRect.width / t.xterm.cols;
+  const cellHeight = screenRect.height / t.xterm.rows;
+  const offsetX = screenRect.left - hostRect.left;
+  const offsetY = screenRect.top - hostRect.top;
+  for (const column of splits.vertical) {
+    const handle = element('button', 'tmux-resize-handle vertical');
+    handle.type = 'button';
+    handle.setAttribute('aria-label', '拖动调整第 ' + (column + 1) + ' 列的 tmux 分隔线');
+    handle.title = '拖动调整这条 tmux 分隔线';
+    handle.style.left = `${offsetX + (column + .5) * cellWidth - 4.5}px`;
+    handle.style.top = `${offsetY + screenRect.height - 42}px`;
+    bindTmuxResizeHandle(handle, 'x');
+    tmuxResizeHandles.append(handle);
+  }
+  for (const row of splits.horizontal) {
+    const handle = element('button', 'tmux-resize-handle horizontal');
+    handle.type = 'button';
+    handle.setAttribute('aria-label', '拖动调整第 ' + (row + 1) + ' 行的 tmux 分隔线');
+    handle.title = '拖动调整这条 tmux 分隔线';
+    handle.style.left = `${offsetX + screenRect.width - 42}px`;
+    handle.style.top = `${offsetY + (row + .5) * cellHeight - 4.5}px`;
+    bindTmuxResizeHandle(handle, 'y');
+    tmuxResizeHandles.append(handle);
+  }
+}
+
+function scheduleTmuxResizeUpdate(t = state.terminals.get(state.activeTerminal)) {
+  if (!t || t.id !== state.activeTerminal || tmuxResizeFrame) return;
+  tmuxResizeFrame = requestAnimationFrame(() => {
+    tmuxResizeFrame = 0;
+    updateTmuxResizeHandles();
+  });
 }
 
 const hostID = (d) => d.device_id;
@@ -714,22 +800,14 @@ function expandTerminal(expanded) {
 }
 
 const macKeyboard = /Mac|iPhone|iPad/.test(navigator.platform);
-const copyButton = $('copy-selection');
-copyButton.title = '拖选松手自动复制到本机，点击再次复制（' + (macKeyboard ? '⌘C' : 'Ctrl+Shift+C') +
-  '）。按住 ' + (macKeyboard ? '⌘' : 'Ctrl') + ' 拖动 tmux 分隔线';
 let statusTimer;
 function terminalNotice(text) {
   clearTimeout(statusTimer);
   $('copy-status').textContent = text;
   statusTimer = setTimeout(() => { $('copy-status').textContent = ''; }, 1650);
 }
-let copyTimer;
 function showCopyResult(copied) {
-  clearTimeout(copyTimer);
-  copyButton.classList.toggle('copied', copied);
-  copyButton.querySelector('svg').replaceWith(icon(copied ? 'check' : 'copy'));
-  copyButton.querySelector('span').textContent = copied ? '已复制到本机' : '划选即复制';
-  if (copied) copyTimer = setTimeout(() => showCopyResult(false), 1500);
+  if (copied) terminalNotice('已复制到本机');
 }
 const manualCopy = $('manual-copy');
 manualCopy.querySelector('button').onclick = () => manualCopy.close();
@@ -783,7 +861,7 @@ async function copySelection(t, automatic = false) {
   if (copied) {
     if (!automatic && t.xterm.getSelection() === text) t.xterm.clearSelection();
   } else if (automatic) {
-    terminalNotice('浏览器限制了自动复制，请点击复制按钮');
+    terminalNotice('浏览器限制了自动复制，请用系统复制快捷键');
   } else {
     const field = manualCopy.querySelector('textarea');
     field.value = text;
@@ -792,12 +870,6 @@ async function copySelection(t, automatic = false) {
     field.select();
   }
 }
-copyButton.onmousedown = (event) => event.preventDefault();
-copyButton.onclick = () => {
-  focusTerminal();
-  copySelection(state.terminals.get(state.activeTerminal));
-};
-
 function bindTerminalClipboard(t) {
   const {xterm,outputNode} = t;
   outputNode.addEventListener('keydown', (event) => {
@@ -916,19 +988,24 @@ function openTerminal(mode, session = '') {
     }
   }, 18000);
   fit.fit();
+  scheduleTmuxResizeUpdate(t);
   send({ type: 'terminal_open', device_id: deviceID, terminal_id: id, mode, session, rows: xterm.rows, cols: xterm.cols });
   xterm.onData((data) => {
     if (!t.ended) send({ type: 'terminal_input', terminal_id: id, data });
   });
   xterm.onResize(({ cols, rows }) => {
     if (!t.ended) send({ type: 'terminal_resize', terminal_id: id, rows, cols });
+    scheduleTmuxResizeUpdate(t);
   });
   xterm.focus();
 }
 
 new ResizeObserver(() => {
   const terminal = state.terminals.get(state.activeTerminal);
-  if (terminal && terminal.outputNode.clientWidth) terminal.fit.fit();
+  if (terminal && terminal.outputNode.clientWidth) {
+    terminal.fit.fit();
+    scheduleTmuxResizeUpdate(terminal);
+  }
 }).observe(terminalStack);
 
 function finishTerminal(t, reason) {
@@ -939,6 +1016,7 @@ function finishTerminal(t, reason) {
   t.xterm.options.disableStdin = true;
   t.xterm.write('\r\n[' + reason.replace(/[\x00-\x1f\x7f]/g, ' ') + ']\r\n');
   renderTabs();
+  scheduleTmuxResizeUpdate(t);
   if (t.deviceID === state.selectedDevice && t.session) refreshSessions();
 }
 
@@ -1034,7 +1112,6 @@ function renderTabs() {
   const tabs = $('terminal-tabs');
   tabs.replaceChildren();
   const active = state.terminals.get(state.activeTerminal);
-  copyButton.disabled = !active;
   updateTmuxResizeHandles();
   $('terminal-hint').textContent = !active ? '' : active.ended ? '请重新选择工作区或打开新终端'
     : active.session ? '关闭标签保留会话' : '临时终端，断开后结束';
@@ -1081,7 +1158,7 @@ function handleBinary(data) {
   // xterm keeps a streaming UTF-8 decoder across PTY frames.
   clearTimeout(t.openTimer);
   clearTimeout(t.timeout);
-  if (bytes[0] === 1) t.xterm.write(payload);
+  if (bytes[0] === 1) t.xterm.write(payload, () => scheduleTmuxResizeUpdate(t));
   if (bytes[0] === 2) finishTerminal(t, '连接结束 ' + new TextDecoder().decode(payload));
 }
 

@@ -219,9 +219,9 @@ summary { cursor:pointer; }
 #tmux-resize-handles { position:absolute; inset:40px 0 27px; z-index:4; pointer-events:none; }
 .tmux-resize-handle { position:absolute; display:block; padding:0; border:1px solid color-mix(in srgb,var(--accent) 55%,transparent); border-radius:5px; background:color-mix(in srgb,var(--accent) 20%,transparent); opacity:.42; pointer-events:auto; transition:opacity .12s,background-color .12s,box-shadow .12s; touch-action:none; }
 .tmux-resize-handle::after { content:""; position:absolute; inset:5px 2px; border-radius:3px; background:repeating-linear-gradient(180deg,var(--accent) 0 2px,transparent 2px 5px); opacity:.75; }
-#tmux-resize-x { top:50%; right:2px; width:9px; height:44px; cursor:ew-resize; transform:translateY(-50%); }
-#tmux-resize-y { left:50%; bottom:2px; width:44px; height:9px; cursor:ns-resize; transform:translateX(-50%); }
-#tmux-resize-y::after { inset:2px 5px; background:repeating-linear-gradient(90deg,var(--accent) 0 2px,transparent 2px 5px); }
+.tmux-resize-handle.vertical { width:9px; height:42px; cursor:ew-resize; }
+.tmux-resize-handle.horizontal { width:42px; height:9px; cursor:ns-resize; }
+.tmux-resize-handle.horizontal::after { inset:2px 5px; background:repeating-linear-gradient(90deg,var(--accent) 0 2px,transparent 2px 5px); }
 .tmux-resize-handle:hover,.tmux-resize-handle.dragging { opacity:1; background:color-mix(in srgb,var(--accent) 35%,transparent); box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 14%,transparent); }
 .terminal-footer { border-top:1px solid var(--line); display:flex; align-items:center; flex:none; height:27px; gap:10px; padding:0 11px; color:var(--faint); font-size:11.5px; }
 .footer-host,.terminal-footer>span { display:flex; align-items:center; gap:7px; }
@@ -419,11 +419,7 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 .sessions-panel { container-type:inline-size; }
 .terminal-panel { container-type:inline-size; }
 .terminal-toolbar { padding-right:5px; }
-#copy-selection { margin-left:auto; color:var(--sub); white-space:nowrap; padding:0 7px; gap:5px; font-size:12px; height:29px; flex:none; border-radius:7px; }
-#copy-selection:not(:disabled):hover { background:var(--raised); color:var(--text); }
-#copy-selection.copied { background:var(--active); color:var(--accent); }
-#copy-selection.copied svg { stroke-width:2.5; }
-#copy-selection span { min-width:6em; }
+#font-size-control { margin-left:auto; }
 #copy-status { position:absolute; inset:49px 10px auto auto; padding:6px 12px; background:var(--raised); border:1px solid var(--line); box-shadow:0 3px 12px #02071144; border-radius:7px; z-index:4; font-size:12px; color:var(--text); pointer-events:none; }
 #copy-status:empty { display:none; }
 #terminal-hint { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -451,7 +447,7 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
   .device-item .count { min-width:16px; padding-inline:3px; }
 }
 @container (max-width:565px) {
-  #copy-selection span,#terminal-hint { display:none; }
+  #terminal-hint { display:none; }
   #font-size-label { display:none; }
   #font-size-control { border:0; }
   .terminal-tabs { flex-shrink:1; }

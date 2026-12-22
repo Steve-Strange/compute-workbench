@@ -6,7 +6,7 @@
   <title>Compute Workbench</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/vendor/xterm.css">
-  <link rel="stylesheet" href="/style.css?v=20261222.7">
+  <link rel="stylesheet" href="/style.css?v=20261222.8">
 </head>
 <body>
   <div id="login" class="overlay hidden">
@@ -84,13 +84,12 @@
               <div class="terminal-toolbar">
                 <div class="terminal-tabs" id="terminal-tabs"></div>
                 <button id="add-shell" class="icon-button" title="打开临时终端" aria-label="打开临时终端"><i data-icon="plus"></i></button>
+                <button id="expand-terminal" class="icon-button" title="放大终端" aria-label="放大终端" aria-pressed="false" disabled><i data-icon="expand"></i></button>
                 <div id="font-size-control" role="group" aria-label="终端字体大小">
                   <button id="font-smaller" type="button" title="减小终端字体" aria-label="减小终端字体">A−</button>
                   <span id="font-size-label" aria-live="polite">14px</span>
                   <button id="font-larger" type="button" title="增大终端字体" aria-label="增大终端字体">A+</button>
                 </div>
-                <button id="copy-selection" aria-label="复制选区到本机" disabled><i data-icon="copy"></i><span aria-live="polite">划选即复制</span></button>
-                <button id="expand-terminal" class="icon-button" title="放大终端" aria-label="放大终端" aria-pressed="false" disabled><i data-icon="expand"></i></button>
               </div>
               <div id="terminal-empty" class="terminal-empty">
                 <img src="/stack.svg" alt="">
@@ -99,10 +98,7 @@
                 <button class="shortcut" id="jump"><i data-icon="search"></i>快速切换<kbd>Ctrl K</kbd></button>
               </div>
               <div id="terminal-stack"></div>
-              <div id="tmux-resize-handles" class="hidden" aria-label="调整 tmux 窗格">
-                <button id="tmux-resize-x" class="tmux-resize-handle" type="button" aria-label="水平调整当前 tmux 窗格" title="拖动调整当前窗格宽度"></button>
-                <button id="tmux-resize-y" class="tmux-resize-handle" type="button" aria-label="垂直调整当前 tmux 窗格" title="拖动调整当前窗格高度"></button>
-              </div>
+              <div id="tmux-resize-handles" class="hidden" aria-label="调整 tmux 窗格"></div>
               <span id="copy-status" role="status" aria-live="polite"></span>
               <div class="terminal-footer">
                 <span class="footer-host"><i data-icon="server"></i><span id="footer-host"></span></span>
@@ -175,6 +171,6 @@
   </dialog>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
-  <script src="/app.js?v=20261222.7"></script>
+  <script src="/app.js?v=20261222.8"></script>
 </body>
 </html>
