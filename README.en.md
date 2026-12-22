@@ -40,6 +40,7 @@ Press `Ctrl+C` in the startup shell to stop the gateway and connector. tmux sess
 | --- | --- |
 | **终端工作区** · Sessions | Search hosts and sessions, open several terminals, resize panes or drag items to reorder them. Closing a tmux tab leaves the session running. Ending the session requires confirmation. |
 | **划选即复制** · Copy on select | Drag to copy text to your local clipboard on release. Double-click a word or triple-click a line. Clicks and scrolling still work in tmux. To resize a tmux pane, hold ⌘ on macOS or Ctrl on Windows and Linux while dragging its divider. |
+| **字体大小** · Font size | Use `A−` and `A+` in the terminal toolbar. The 10–24px choice is saved in this browser and applies to open and new terminals. Middle-click a terminal tab to close it. |
 | **打开终端** · Shell | Start a temporary login shell. Use tmux for long-running jobs. |
 | **资源监控** · Metrics | Inspect per-GPU utilization, VRAM, temperature and power. Filter processes by name or PID. Metrics are sampled every five seconds. |
 | **文件互传** · Transfer | Select files on the left and a destination on the right. Transfers use a separate stream, verify SHA-256 and refuse overwrites. |

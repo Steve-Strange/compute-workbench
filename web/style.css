@@ -198,6 +198,11 @@ summary { cursor:pointer; }
 .close-tab:hover { color:var(--text); background:var(--line); }
 .close-tab svg { width:14px !important; height:14px; }
 #add-shell { margin-left:6px; }
+#font-size-control { display:flex; align-items:center; height:29px; border:1px solid var(--line); border-radius:7px; color:var(--sub); flex:none; overflow:hidden; }
+#font-size-control button { width:27px; height:27px; color:inherit; font:600 12px var(--mono); }
+#font-size-control button:not(:disabled):hover { color:var(--text); background:var(--raised); }
+#font-size-control button:disabled { opacity:.35; }
+#font-size-label { min-width:37px; text-align:center; font:500 11px var(--mono); color:var(--faint); user-select:none; }
 .terminal-empty,.login-art { position:relative; isolation:isolate; text-align:center; display:flex; align-items:center; flex-direction:column; justify-content:center; }
 .terminal-empty { background:radial-gradient(ellipse at 50% 40%,#103a421e,transparent 60%),#0b1018; flex:1; min-height:0; padding:12px; color:#e1ebf6; }
 .terminal-empty::before, .login-art::before { content:""; position:absolute; inset:0; z-index:-1; background:radial-gradient(#698aab3d .8px,transparent 1px) center / 19px 19px; mask-image:radial-gradient(ellipse,#000 3%,transparent 79%); }
@@ -440,6 +445,8 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 }
 @container (max-width:565px) {
   #copy-selection span,#terminal-hint { display:none; }
+  #font-size-label { display:none; }
+  #font-size-control { border:0; }
   .terminal-tabs { flex-shrink:1; }
 }
 @media(max-width:810px) {

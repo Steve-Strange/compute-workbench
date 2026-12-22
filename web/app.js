@@ -119,6 +119,33 @@ themeButton.onclick = () => {
   preference('theme', document.documentElement.dataset.theme);
 };
 
+const terminalFontMin = 10;
+const terminalFontMax = 24;
+const terminalFontDefault = matchMedia('(max-width: 700px)').matches ? 12 : 14;
+const savedTerminalFont = Number(preference('font-size'));
+let terminalFontSize = Number.isInteger(savedTerminalFont) && savedTerminalFont >= terminalFontMin && savedTerminalFont <= terminalFontMax
+  ? savedTerminalFont : terminalFontDefault;
+const fontSizeLabel = $('font-size-label');
+const fontSmaller = $('font-smaller');
+const fontLarger = $('font-larger');
+function renderFontSize() {
+  fontSizeLabel.textContent = terminalFontSize + 'px';
+  fontSmaller.disabled = terminalFontSize <= terminalFontMin;
+  fontLarger.disabled = terminalFontSize >= terminalFontMax;
+}
+function setTerminalFontSize(size) {
+  terminalFontSize = Math.max(terminalFontMin, Math.min(terminalFontMax, Math.round(size)));
+  preference('font-size', terminalFontSize);
+  renderFontSize();
+  for (const terminal of state.terminals.values()) {
+    terminal.xterm.options.fontSize = terminalFontSize;
+    if (terminal.outputNode.isConnected) terminal.fit.fit();
+  }
+}
+fontSmaller.onclick = () => setTerminalFontSize(terminalFontSize - 1);
+fontLarger.onclick = () => setTerminalFontSize(terminalFontSize + 1);
+renderFontSize();
+
 const hostID = (d) => d.device_id;
 const userSessions = (d) => sessionsOf(d).filter((s) => !isService(s));
 const gpuList = (d) => available(d) ? d.snapshot?.gpus || [] : [];
@@ -798,7 +825,7 @@ function openTerminal(mode, session = '') {
   const xterm = new Terminal({
     cursorBlink: true, scrollback: 5000, macOptionClickForcesSelection: true,
     fontFamily: 'Cascadia Code, SFMono-Regular, Consolas, monospace',
-    fontSize: matchMedia('(max-width: 700px)').matches ? 12 : 14, lineHeight: 1.12,
+    fontSize: terminalFontSize, lineHeight: 1.12,
     theme: { background: '#0b1018', foreground: '#d4dfef', cursor: '#61e4bd', selectionBackground: '#284863' },
   });
   const fit = new FitAddon.FitAddon();
@@ -954,9 +981,14 @@ function renderTabs() {
     const title = t.deviceID + ' / ' + (t.session || 'Shell');
     const tab = element('button', 'terminal-tab', title + (t.ended ? ' · 已断开' : ''));
     tab.onclick = () => activateTab(t);
+    tab.onauxclick = (event) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      closeTerminal(t);
+    };
+    tab.title = title + ' · 中键关闭' + (t.saved ? ' · 点击接入' : '');
     const close = element('button', 'close-tab', '×');
     close.replaceChildren(icon('close'));
-    tab.title = title + (t.saved ? ' · 点击接入' : '');
     close.title = t.session ? '在所有设备关闭此标签，保留 tmux 工作区' : '关闭临时 Shell';
     close.setAttribute('aria-label', '关闭 ' + title);
     close.onclick = () => closeTerminal(t);
