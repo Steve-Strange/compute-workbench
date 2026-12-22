@@ -59,7 +59,7 @@ const paths = {
   up:'M12 21V4m-7 7 7-7 7 7',
   stop:'M9 4a9 9 0 1 0 6 0M12 2v10',
   collapse: 'M4 4h16a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM3 9h18m-12 7 3-3 3 3',
-  select: 'M5 4h3M4 5v3m12-4h3m1 1v3M4 16v3m1 1h3m4-8 9 3-4 2-2 4Z',
+  check: 'm4 12 5 5L20 6',
   copy: 'M8 8h12v13H8z M4 16H3V3h12v1',
   grip: 'M9 5h.1M9 12h.1M9 19h.1M15 5h.1M15 12h.1M15 19h.1',
   terminal: 'M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9l3 3-3 3m6 0h4',
@@ -616,29 +616,23 @@ function expandTerminal(expanded) {
 }
 
 const macKeyboard = /Mac|iPhone|iPad/.test(navigator.platform);
-let localSelection = preference('select-mode') !== 'remote';
+const copyButton = $('copy-selection');
+copyButton.title = '拖选松手自动复制到本机，点击再次复制（' + (macKeyboard ? '⌘C' : 'Ctrl+Shift+C') +
+  '）。按住 ' + (macKeyboard ? '⌘' : 'Ctrl') + ' 拖动 tmux 分隔线';
 let statusTimer;
 function terminalNotice(text) {
   clearTimeout(statusTimer);
   $('copy-status').textContent = text;
   statusTimer = setTimeout(() => { $('copy-status').textContent = ''; }, 1650);
 }
-function updateCopyMode() {
-  const button = $('select-mode');
-  button.setAttribute('aria-pressed', localSelection);
-  button.querySelector('span').textContent = localSelection ? '划选复制' : '远端鼠标';
-  button.title = localSelection ? '拖选自动复制。点击将拖动交给远端程序' : '远端接收拖动。点击恢复划选复制';
-  $('copy-selection').title = '复制选区（' + (macKeyboard ? '⌘C' : 'Ctrl+Shift+C') + '）';
-  terminalStack.classList.toggle('local-selection', localSelection);
+let copyTimer;
+function showCopyResult(copied) {
+  clearTimeout(copyTimer);
+  copyButton.classList.toggle('copied', copied);
+  copyButton.querySelector('svg').replaceWith(icon(copied ? 'check' : 'copy'));
+  copyButton.querySelector('span').textContent = copied ? '已复制到本机' : '划选即复制';
+  if (copied) copyTimer = setTimeout(() => showCopyResult(false), 1500);
 }
-updateCopyMode();
-$('select-mode').onclick = () => {
-  localSelection = !localSelection;
-  preference('select-mode', localSelection ? 'local' : 'remote');
-  updateCopyMode();
-  terminalNotice(localSelection ? '拖选文字即可复制' : '鼠标拖动已交给远端');
-  focusTerminal();
-};
 const manualCopy = $('manual-copy');
 manualCopy.querySelector('button').onclick = () => manualCopy.close();
 manualCopy.onclose = () => {
@@ -648,7 +642,7 @@ manualCopy.onclose = () => {
 
 // A LAN HTTP page usually has no navigator.clipboard. Write during the
 // user's copy gesture, without moving focus away from xterm or reading the clipboard.
-function copyViaEvent(text) {
+function copyViaEvent(text, field) {
   let written = false;
   function onCopy(event) {
     if (!event.clipboardData) return;
@@ -657,10 +651,23 @@ function copyViaEvent(text) {
     event.clipboardData.setData('text/plain', text);
     written = true;
   }
+  // WebKit needs a native selection to dispatch copy. xterm renders the
+  // highlight itself, so briefly select text in its focused input without
+  // blurring the terminal or overwriting pending keyboard/IME input.
+  const useField = field && document.activeElement === field && !field.value;
   document.addEventListener('copy', onCopy, true);
-  try { return document.execCommand('copy') && written; }
+  try {
+    if (useField) {
+      field.value = text;
+      field.select();
+    }
+    return document.execCommand('copy') && written;
+  }
   catch { return false; }
-  finally { document.removeEventListener('copy', onCopy, true); }
+  finally {
+    document.removeEventListener('copy', onCopy, true);
+    if (useField) field.value = '';
+  }
 }
 async function copySelection(t, automatic = false) {
   const text = t?.xterm.getSelection();
@@ -672,10 +679,10 @@ async function copySelection(t, automatic = false) {
   if (navigator.clipboard?.writeText) {
     try { await navigator.clipboard.writeText(text); copied = true; } catch {}
   }
-  if (!copied) copied = copyViaEvent(text);
   if (t.id !== state.activeTerminal) return;
+  if (!copied) copied = copyViaEvent(text, t.xterm.textarea);
+  showCopyResult(copied);
   if (copied) {
-    terminalNotice('已复制到本机');
     if (!automatic && t.xterm.getSelection() === text) t.xterm.clearSelection();
   } else if (automatic) {
     terminalNotice('浏览器限制了自动复制，请点击复制按钮');
@@ -687,8 +694,8 @@ async function copySelection(t, automatic = false) {
     field.select();
   }
 }
-$('copy-selection').onmousedown = (event) => event.preventDefault();
-$('copy-selection').onclick = () => {
+copyButton.onmousedown = (event) => event.preventDefault();
+copyButton.onclick = () => {
   focusTerminal();
   copySelection(state.terminals.get(state.activeTerminal));
 };
@@ -710,23 +717,46 @@ function bindTerminalClipboard(t) {
   }, true);
 
   outputNode.addEventListener('mousedown', (event) => {
-    if (!event.isTrusted || event.button !== 0 || !event.target.closest('.xterm-screen')) return;
-    const force = event.shiftKey || (macKeyboard && event.altKey);
+    if (!event.isTrusted || event.button !== 0) return;
+    const screen = event.target.closest('.xterm-screen');
+    if (!screen) return;
     const tracking = xterm.modes.mouseTrackingMode !== 'none';
-    if (tracking && !force && (!localSelection || event.ctrlKey || event.metaKey || event.altKey)) return;
+    const passDrag = tracking && (macKeyboard ? event.metaKey : event.ctrlKey);
+    const force = event.shiftKey || (macKeyboard && event.altKey);
     const gesture = new AbortController();
     const opts = {capture:true, signal:gesture.signal};
     let pending = tracking;
-    // Replay a local drag using xterm's platform-specific selection modifier.
-    // A plain click still reaches tmux (e.g. to change panes). Wheels pass through.
-    function start(select) {
-      if (!pending || t.id !== state.activeTerminal) return;
-      pending = false;
-      event.target.dispatchEvent(new MouseEvent('mousedown', {
-        bubbles:true, cancelable:true, view:window, button:0, buttons:1,
-        detail:event.detail || 1, clientX:event.clientX, clientY:event.clientY,
+    // Redrawing a terminal can detach the clicked glyph. Replay on its stable
+    // screen, using xterm's platform-specific modifier only for local selection.
+    function replay(e, select = false) {
+      if (t.id !== state.activeTerminal || !screen.isConnected) return;
+      screen.dispatchEvent(new MouseEvent(e.type, {
+        bubbles:true, cancelable:true, view:window, button:0, buttons:e.buttons,
+        detail:e.detail || 1, clientX:e.clientX, clientY:e.clientY,
         shiftKey:select && !macKeyboard, altKey:select && macKeyboard,
       }));
+    }
+    window.addEventListener('blur', () => gesture.abort(), opts);
+    if (passDrag) {
+      // Consume the modifier locally. tmux binds resize to an unmodified drag.
+      const forward = e => {
+        if (!e.isTrusted) return;
+        if (e.type === 'mouseup') gesture.abort();
+        e.preventDefault();
+        e.stopPropagation();
+        replay(e);
+      };
+      xterm.clearSelection();
+      forward(event);
+      window.addEventListener('mousemove', forward, opts);
+      window.addEventListener('mouseup', forward, opts);
+      return;
+    }
+    // Single clicks still reach tmux to switch panes. Wheels pass through.
+    function start(select) {
+      if (!pending) return;
+      pending = false;
+      replay(event, select);
     }
     if (tracking) {
       event.preventDefault();
@@ -740,12 +770,11 @@ function bindTerminalClipboard(t) {
         }, opts);
       }
     }
-    window.addEventListener('blur', () => gesture.abort(), opts);
     window.addEventListener('mouseup', (up) => {
       if (up.button !== 0) return;
       gesture.abort();
       if (pending) start(false);
-      else if (localSelection && up.isTrusted && t.id === state.activeTerminal) copySelection(t, true);
+      else if (up.isTrusted && t.id === state.activeTerminal && xterm.hasSelection()) copySelection(t, true);
     }, opts);
   }, true);
 }
@@ -907,7 +936,7 @@ function renderTabs() {
   const tabs = $('terminal-tabs');
   tabs.replaceChildren();
   const active = state.terminals.get(state.activeTerminal);
-  $('copy-selection').disabled = !active;
+  copyButton.disabled = !active;
   $('terminal-hint').textContent = !active ? '' : active.ended ? '请重新选择工作区或打开新终端'
     : active.session ? '关闭标签保留会话' : '临时终端，断开后结束';
   $('terminal-info').textContent = active ? (active.ended ? '会话已结束' : active.session ? 'tmux' : 'Shell') : '等待选择会话';
