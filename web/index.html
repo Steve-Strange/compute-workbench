@@ -6,7 +6,7 @@
   <title>Compute Workbench</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/vendor/xterm.css">
-  <link rel="stylesheet" href="/style.css?v=20261222.9">
+  <link rel="stylesheet" href="/style.css?v=20261222.10">
 </head>
 <body>
   <div id="login" class="overlay hidden">
@@ -167,10 +167,11 @@
   <dialog id="manual-copy" aria-label="手动复制">
     <p>浏览器未允许直接复制。请用系统复制快捷键复制下方文字。</p>
     <textarea aria-label="已选中的终端文字" readonly spellcheck="false"></textarea>
+    <button id="manual-copy-now" type="button">复制到本机</button>
     <button class="primary" type="button">完成</button>
   </dialog>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
-  <script src="/app.js?v=20261222.9"></script>
+  <script src="/app.js?v=20261222.10"></script>
 </body>
 </html>

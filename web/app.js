@@ -838,8 +838,23 @@ function showCopyResult(copied) {
   if (copied) terminalNotice('已复制到本机');
 }
 const manualCopy = $('manual-copy');
-manualCopy.querySelector('button').onclick = () => manualCopy.close();
+manualCopy.querySelector('.primary').onclick = () => manualCopy.close();
+manualCopy.querySelector('#manual-copy-now').onclick = async () => {
+  const field = manualCopy.querySelector('textarea');
+  const text = field.value;
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+  }
+  if (!copied) copied = copyViaEvent(text, field);
+  if (copied) {
+    manualCopy.close();
+    terminalNotice('已复制到本机');
+  }
+};
 manualCopy.onclose = () => {
+  manualCopy.querySelector('textarea').value = '';
+  focusTerminal();
   manualCopy.querySelector('textarea').value = '';
   focusTerminal();
 };
@@ -873,6 +888,109 @@ function copyViaEvent(text, field) {
     if (useField) field.value = '';
   }
 }
+function showManualCopy(text, message = '浏览器未允许直接复制。请用系统复制快捷键复制下方文字。') {
+  manualCopy.querySelector('p').textContent = message;
+  const field = manualCopy.querySelector('textarea');
+  field.value = text;
+  manualCopy.showModal();
+  field.focus();
+  field.select();
+}
+function decodeOsc52(value) {
+  try {
+    const binary = atob(value.replace(/\s/g, ''));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return new TextDecoder().decode(bytes);
+  } catch {
+    return '';
+  }
+}
+async function handleOsc52(t, value) {
+  const text = decodeOsc52(value);
+  if (!text) return;
+  let copied = false;
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+  }
+  if (!copied) copied = copyViaEvent(text, t.xterm.textarea);
+  if (copied) terminalNotice('终端内容已复制到本机');
+  else showManualCopy(text, '终端请求复制。浏览器未授权自动写入，请点击「复制到本机」或使用系统复制快捷键。');
+}
+function stripOsc52(t, payload) {
+  const decoder = t.oscDecoder || (t.oscDecoder = new TextDecoder());
+  t.oscPending = (t.oscPending || '') + decoder.decode(payload, {stream:true});
+  const prefix = '\x1b]52;';
+  let visible = '';
+  while (t.oscPending) {
+    const start = t.oscPending.indexOf(prefix);
+    if (start < 0) {
+      let keep = '';
+      for (let length = 1; length < prefix.length; length++) {
+        if (t.oscPending.endsWith(prefix.slice(0, length))) keep = prefix.slice(0, length);
+      }
+      visible += t.oscPending.slice(0, t.oscPending.length - keep.length);
+      t.oscPending = keep;
+      break;
+    }
+    visible += t.oscPending.slice(0, start);
+    const bodyStart = start + prefix.length;
+    const bel = t.oscPending.indexOf('\x07', bodyStart);
+    const st = t.oscPending.indexOf('\x1b\\', bodyStart);
+    let end = -1;
+    let terminatorLength = 0;
+    if (bel >= 0 && (st < 0 || bel < st)) {
+      end = bel;
+      terminatorLength = 1;
+    } else if (st >= 0) {
+      end = st;
+      terminatorLength = 2;
+    }
+    if (end < 0) {
+      t.oscPending = t.oscPending.slice(start);
+      break;
+    }
+    const body = t.oscPending.slice(bodyStart, end);
+    t.oscPending = t.oscPending.slice(end + terminatorLength);
+    const separator = body.indexOf(';');
+    const value = separator < 0 ? '' : body.slice(separator + 1);
+    if (value && value !== '?') void handleOsc52(t, value);
+  }
+  return visible;
+}
+function cellFromPointer(t, event) {
+  const screen = t.outputNode.querySelector('.xterm-screen');
+  if (!screen) return null;
+  const rect = screen.getBoundingClientRect();
+  return {
+    column: Math.max(0, Math.min(t.xterm.cols - 1, Math.floor((event.clientX - rect.left) / (rect.width / t.xterm.cols)))),
+    row: Math.max(0, Math.min(t.xterm.rows - 1, Math.floor((event.clientY - rect.top) / (rect.height / t.xterm.rows)))),
+  };
+}
+function tmuxSelectionRegion(t, origin) {
+  const splits = tmuxSplitPositions(t);
+  const region = {left:0, right:t.xterm.cols - 1, top:0, bottom:t.xterm.rows - 1};
+  for (const column of splits.vertical) {
+    if (origin.column <= column) region.right = Math.min(region.right, column - 1);
+    else region.left = Math.max(region.left, column + 1);
+  }
+  for (const row of splits.horizontal) {
+    if (origin.row <= row) region.bottom = Math.min(region.bottom, row - 1);
+    else region.top = Math.max(region.top, row + 1);
+  }
+  return region.left <= region.right && region.top <= region.bottom ? region : null;
+}
+function clipTerminalSelection(t, region) {
+  if (!region || !t.xterm.hasSelection()) return;
+  const position = t.xterm.getSelectionPosition();
+  if (!position) return;
+  let start = position.start;
+  let end = position.end;
+  if (start.y > end.y || start.y === end.y && start.x > end.x) [start, end] = [end, start];
+  start = {x:Math.max(region.left, Math.min(region.right, start.x)), y:Math.max(region.top, Math.min(region.bottom, start.y))};
+  end = {x:Math.max(region.left, Math.min(region.right, end.x)), y:Math.max(region.top, Math.min(region.bottom, end.y))};
+  if (end.y < start.y || end.y === start.y && end.x < start.x) return t.xterm.clearSelection();
+  t.xterm.select(start.x, start.y, (end.y - start.y) * t.xterm.cols - start.x + end.x);
+}
 async function copySelection(t, automatic = false) {
   const text = t?.xterm.getSelection();
   if (!text) {
@@ -891,11 +1009,7 @@ async function copySelection(t, automatic = false) {
   } else if (automatic) {
     terminalNotice('浏览器限制了自动复制，请用系统复制快捷键');
   } else {
-    const field = manualCopy.querySelector('textarea');
-    field.value = text;
-    manualCopy.showModal();
-    field.focus();
-    field.select();
+    showManualCopy(text);
   }
 }
 function bindTerminalClipboard(t) {
@@ -919,6 +1033,8 @@ function bindTerminalClipboard(t) {
     const screen = event.target.closest('.xterm-screen');
     if (!screen) return;
     const tracking = xterm.modes.mouseTrackingMode !== 'none';
+    const origin = t.session ? cellFromPointer(t, event) : null;
+    const selectionRegion = origin ? tmuxSelectionRegion(t, origin) : null;
     const passDrag = tracking && (macKeyboard ? event.metaKey : event.ctrlKey);
     const force = event.shiftKey || (macKeyboard && event.altKey);
     const gesture = new AbortController();
@@ -972,7 +1088,10 @@ function bindTerminalClipboard(t) {
       if (up.button !== 0) return;
       gesture.abort();
       if (pending) start(false);
-      else if (up.isTrusted && t.id === state.activeTerminal && xterm.hasSelection()) copySelection(t, true);
+      else if (up.isTrusted && t.id === state.activeTerminal && xterm.hasSelection()) {
+        clipTerminalSelection(t, selectionRegion);
+        copySelection(t, true);
+      }
     }, opts);
   }, true);
 }
@@ -1186,7 +1305,10 @@ function handleBinary(data) {
   // xterm keeps a streaming UTF-8 decoder across PTY frames.
   clearTimeout(t.openTimer);
   clearTimeout(t.timeout);
-  if (bytes[0] === 1) t.xterm.write(payload, () => scheduleTmuxResizeUpdate(t));
+  if (bytes[0] === 1) {
+    const visible = stripOsc52(t, payload);
+    if (visible) t.xterm.write(visible, () => scheduleTmuxResizeUpdate(t));
+  }
   if (bytes[0] === 2) finishTerminal(t, '连接结束 ' + new TextDecoder().decode(payload));
 }
 
