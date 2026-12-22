@@ -146,6 +146,77 @@ fontSmaller.onclick = () => setTerminalFontSize(terminalFontSize - 1);
 fontLarger.onclick = () => setTerminalFontSize(terminalFontSize + 1);
 renderFontSize();
 
+const tmuxResizeHandles = $('tmux-resize-handles');
+const tmuxResizeX = $('tmux-resize-x');
+const tmuxResizeY = $('tmux-resize-y');
+const tmuxResizeKeys = {
+  left: '\x1b[1;5D',
+  right: '\x1b[1;5C',
+  up: '\x1b[1;5A',
+  down: '\x1b[1;5B',
+};
+function sendTmuxResize(t, direction, cells) {
+  if (!t || t.ended || !t.session || cells === 0) return;
+  const key = tmuxResizeKeys[direction];
+  if (!key) return;
+  const step = '\x02' + key;
+  send({type:'terminal_input', terminal_id:t.id, data:step.repeat(Math.min(24, Math.abs(cells)))});
+}
+function bindTmuxResizeHandle(handle, axis) {
+  handle.onpointerdown = (event) => {
+    if (event.button !== 0) return;
+    const t = state.terminals.get(state.activeTerminal);
+    const screen = t?.outputNode.querySelector('.xterm-screen');
+    if (!t?.session || t.ended || !screen) return;
+    const rect = screen.getBoundingClientRect();
+    const cell = axis === 'x' ? rect.width / t.xterm.cols : rect.height / t.xterm.rows;
+    if (!Number.isFinite(cell) || cell <= 0) return;
+    event.preventDefault();
+    handle.setPointerCapture?.(event.pointerId);
+    handle.classList.add('dragging');
+    let last = axis === 'x' ? event.clientX : event.clientY;
+    let carry = 0;
+    let frame = 0;
+    let pending = 0;
+    const flush = () => {
+      frame = 0;
+      carry += pending;
+      pending = 0;
+      const cells = carry > 0 ? Math.floor(carry / cell) : Math.ceil(carry / cell);
+      if (!cells) return;
+      carry -= cells * cell;
+      if (axis === 'x') sendTmuxResize(t, cells > 0 ? 'right' : 'left', cells);
+      else sendTmuxResize(t, cells > 0 ? 'down' : 'up', cells);
+    };
+    const move = (next) => {
+      next.preventDefault();
+      const value = axis === 'x' ? next.clientX : next.clientY;
+      pending += value - last;
+      last = value;
+      if (!frame) frame = requestAnimationFrame(flush);
+    };
+    const finish = (next) => {
+      next?.preventDefault();
+      if (frame) cancelAnimationFrame(frame);
+      flush();
+      handle.classList.remove('dragging');
+      handle.releasePointerCapture?.(event.pointerId);
+      handle.onpointermove = null;
+      handle.onpointerup = null;
+      handle.onpointercancel = null;
+    };
+    handle.onpointermove = move;
+    handle.onpointerup = finish;
+    handle.onpointercancel = finish;
+  };
+}
+bindTmuxResizeHandle(tmuxResizeX, 'x');
+bindTmuxResizeHandle(tmuxResizeY, 'y');
+function updateTmuxResizeHandles() {
+  const t = state.terminals.get(state.activeTerminal);
+  tmuxResizeHandles.classList.toggle('hidden', !t?.session || t.ended);
+}
+
 const hostID = (d) => d.device_id;
 const userSessions = (d) => sessionsOf(d).filter((s) => !isService(s));
 const gpuList = (d) => available(d) ? d.snapshot?.gpus || [] : [];
@@ -388,7 +459,7 @@ function renderMetrics(snap, gpus) {
     ['gpu','GPU 利用率',percent(avg), '', avg, gpus.map((g) => g.utilization_percent)],
     ['memory','显存占用',total ? number(gib(used)) : '—',total ? '/ ' + number(gib(total)) + ' GiB' : '',100*used/total],
     ['drive','系统内存',memory.total_bytes ? number(gib(memory.used_bytes)) : '—',memory.total_bytes ? '/ ' + number(gib(memory.total_bytes)) + ' GiB' : '',100*memory.used_bytes/memory.total_bytes],
-    ['activity','负载',number(load[0]),Number.isFinite(load[0]) ? '1 分钟' : '', NaN, load],
+    ['activity','CPU 负载',number(load[0]),Number.isFinite(load[0]) ? '1 分钟' : '', NaN, load],
   ];
   const grid = $('metrics');
   if (!grid.children.length) {
@@ -421,7 +492,7 @@ function renderMetrics(snap, gpus) {
         reading.style.setProperty('--amount', (n/max*100) + '%');
         plot.append(reading);
       });
-      item.title = '过去 1、5、15 分钟的平均负载 · ' + samples.map(number).join(' / ');
+      item.title = '过去 1、5、15 分钟的系统负载平均值，不是 CPU 百分比 · ' + samples.map(number).join(' / ');
     } else if (samples) {
       item.title = gpus.map((g) => 'GPU ' + g.index + ' · ' + percent(g.utilization_percent)).join('\n');
       for (const n of samples) plot.append(meter(n));
@@ -964,6 +1035,7 @@ function renderTabs() {
   tabs.replaceChildren();
   const active = state.terminals.get(state.activeTerminal);
   copyButton.disabled = !active;
+  updateTmuxResizeHandles();
   $('terminal-hint').textContent = !active ? '' : active.ended ? '请重新选择工作区或打开新终端'
     : active.session ? '关闭标签保留会话' : '临时终端，断开后结束';
   $('terminal-info').textContent = active ? (active.ended ? '会话已结束' : active.session ? 'tmux' : 'Shell') : '等待选择会话';
