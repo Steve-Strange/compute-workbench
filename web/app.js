@@ -163,15 +163,24 @@ function sendTmuxResize(t, direction, cells) {
 const verticalBorderGlyphs = new Set('│┃║╎╏');
 const verticalJunctionGlyphs = new Set('┼├┤┬┴╋┣┫╠╣╬');
 const horizontalBorderGlyphs = new Set('─━═╌╍┄┅┈┉╴╶');
-const horizontalJunctionGlyphs = new Set('┼├┤╋┣┫╠╣╬');
 let tmuxResizeFrame = 0;
 
 function terminalRows(t) {
   const cols = t.xterm.cols;
   return [...t.outputNode.querySelectorAll('.xterm-rows > div')].slice(0, t.xterm.rows).map((node) => {
     const chars = Array.from(node.textContent || '').slice(0, cols);
+    const styled = [];
+    let column = 0;
+    for (const span of node.querySelectorAll(':scope > span')) {
+      const colored = /(?:^|;)\s*color\s*:/.test(span.getAttribute('style') || '');
+      for (const char of Array.from(span.textContent || '')) {
+        if (column >= cols) break;
+        styled[column++] = colored;
+      }
+    }
     while (chars.length < cols) chars.push(' ');
-    return chars;
+    while (styled.length < cols) styled.push(false);
+    return {chars, styled};
   });
 }
 
@@ -179,13 +188,24 @@ function tmuxSplitPositions(t) {
   const rows = terminalRows(t);
   if (!rows.length || !t.xterm.cols) return {vertical:[], horizontal:[]};
   const verticalColumns = [];
-  const minimumVerticalScore = Math.max(3, Math.min(8, Math.floor(rows.length * .1)));
+  const minimumVerticalRun = Math.max(6, Math.floor(rows.length * .22));
   for (let column = 0; column < t.xterm.cols; column++) {
-    let score = 0;
-    for (const row of rows) {
-      if (verticalBorderGlyphs.has(row[column]) || verticalJunctionGlyphs.has(row[column])) score++;
+    let run = 0;
+    let longestRun = 0;
+    const junctionRows = [];
+    rows.forEach((row, index) => {
+      if (row.styled[column] && (verticalBorderGlyphs.has(row.chars[column]) || verticalJunctionGlyphs.has(row.chars[column]))) {
+        run++;
+        longestRun = Math.max(longestRun, run);
+      } else {
+        run = 0;
+      }
+      if (row.styled[column] && verticalJunctionGlyphs.has(row.chars[column])) junctionRows.push(index);
+    });
+    const junctionAtEdge = junctionRows.some((index) => index <= 2 || index >= rows.length - 3);
+    if (longestRun >= minimumVerticalRun && junctionAtEdge) {
+      verticalColumns.push(column);
     }
-    if (score >= minimumVerticalScore) verticalColumns.push(column);
   }
   const vertical = [];
   for (const column of verticalColumns) {
@@ -193,11 +213,19 @@ function tmuxSplitPositions(t) {
     else vertical[vertical.length - 1] = Math.round((vertical[vertical.length - 1] + column) / 2);
   }
   const horizontal = [];
-  const minimumHorizontalDashes = Math.max(4, Math.min(8, Math.floor(t.xterm.cols / 8)));
+  const minimumHorizontalRun = Math.max(10, Math.floor(t.xterm.cols * .25));
   rows.forEach((row, index) => {
-    const dashes = row.filter((char) => horizontalBorderGlyphs.has(char)).length;
-    const junction = row.some((char) => horizontalJunctionGlyphs.has(char));
-    if (dashes >= minimumHorizontalDashes && junction) horizontal.push(index);
+    let run = 0;
+    let longestRun = 0;
+    for (let column = 0; column < row.chars.length; column++) {
+      if (row.styled[column] && horizontalBorderGlyphs.has(row.chars[column])) {
+        run++;
+        longestRun = Math.max(longestRun, run);
+      } else {
+        run = 0;
+      }
+    }
+    if (index > 0 && longestRun >= minimumHorizontalRun) horizontal.push(index);
   });
   return {vertical, horizontal};
 }
