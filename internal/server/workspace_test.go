@@ -51,6 +51,9 @@ func TestSharedTabsAndFiles(t *testing.T) {
 		if count == 2 {
 			break
 		}
+		if i == 299 {
+			t.Fatal("agents did not connect")
+		}
 		time.Sleep(10 * time.Millisecond)
 	}
 	dial := func() *websocket.Conn {
@@ -76,18 +79,28 @@ func TestSharedTabsAndFiles(t *testing.T) {
 	a, b := dial(), dial()
 	receive(a, "state")
 	receive(b, "state")
+	send := func(c *websocket.Conn, m protocol.Message) {
+		t.Helper()
+		if err := c.WriteJSON(m); err != nil {
+			t.Fatal(err)
+		}
+	}
 	update := protocol.Message{Type: "tab_add", DeviceID: "one", Session: "demo"}
-	a.WriteJSON(update)
+	send(a, update)
 	receive(b, "tabs")
-	a.WriteJSON(update)
+	send(a, update)
+	// A duplicate add has no acknowledgement. Wait for the gateway to
+	// process it on A before sending a conflicting operation on B.
+	send(a, protocol.Message{Type: "ping"})
+	receive(a, "pong")
 	restored := New(cfg)
-	if len(restored.tabs.Items) != 1 || restored.tabs.Items[0].Session != "demo" {
+	if restored.tabs.Version != 1 || len(restored.tabs.Items) != 1 || restored.tabs.Items[0].Session != "demo" {
 		t.Fatal("tabs not persisted")
 	}
 	update.Type = "tab_remove"
-	b.WriteJSON(update)
+	send(b, update)
 	receive(b, "tabs")
-	if len(New(cfg).tabs.Items) != 0 {
+	if tabs := New(cfg).tabs; tabs.Version != 2 || len(tabs.Items) != 0 {
 		t.Fatal("tab removal not persisted")
 	}
 	spec := &protocol.FileSpec{Path: "", Target: "two", Dir: "out"}
