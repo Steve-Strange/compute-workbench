@@ -5,7 +5,7 @@
 <p align="center"><strong>在一个浏览器窗口里管理多台 Linux 主机的 tmux、GPU 和文件</strong></p>
 <p align="center">
   <a href="https://github.com/Steve-Strange/compute-workbench/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Steve-Strange/compute-workbench/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="LICENSE"><img alt="License MIT-0" src="https://img.shields.io/badge/license-MIT--0-148572"></a>
+  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-148572"></a>
   <img alt="Go 1.21.13+" src="https://img.shields.io/badge/Go-1.21.13%2B-007d9c">
   <img alt="Linux" src="https://img.shields.io/badge/platform-Linux-34435a">
 </p>
@@ -89,4 +89,4 @@ node --check web/app.js
 
 ## 许可
 
-原创代码采用 [MIT-0 许可证](LICENSE)，允许修改、分发和商用，且不要求下游保留作者声明。第三方组件继续遵守各自的许可证，详见[第三方组件许可](THIRD_PARTY_NOTICES.md)。
+原创代码采用 [MIT 许可证](LICENSE)，允许修改、分发和商用。再分发时请保留版权和许可声明，并遵守[第三方组件许可](THIRD_PARTY_NOTICES.md)。
