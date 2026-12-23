@@ -160,171 +160,210 @@ function sendTmuxResize(t, direction, cells) {
   const step = '\x02' + key;
   send({type:'terminal_input', terminal_id:t.id, data:step.repeat(Math.min(24, Math.abs(cells)))});
 }
-const verticalBorderGlyphs = new Set('│┃║╎╏');
-const verticalJunctionGlyphs = new Set('┼├┤┬┴╋┣┫╠╣╬');
-const horizontalBorderGlyphs = new Set('─━═╌╍┄┅┈┉╴╶');
+// A terminal column is a cell, not a Unicode character or a DOM text offset.
+// Read xterm's parsed buffer so wide glyphs, combining marks and repaints
+// cannot move a border. Normalize light, heavy and double tmux borders.
+function tmuxBorderRows(xterm) {
+  const buffer = xterm.buffer.active;
+  const cell = buffer.getNullCell();
+  const rows = [];
+  for (let y = 0; y < xterm.rows; y++) {
+    const line = buffer.getLine(buffer.viewportY + y);
+    let row = '';
+    if (line && /[·←→↑↓\u2500-\u257f]/.test(line.translateToString(true))) {
+      for (let x = 0; x < xterm.cols; x++) {
+        const code = line.getCell(x, cell)?.getCode();
+        row += code === 0xb7 || (code >= 0x2500 && code <= 0x257f) || (code >= 0x2190 && code <= 0x2193)
+          ? String.fromCharCode(code) : ' ';
+      }
+      row = row.replace(/[┃║┆┇┊┋╎╏←→]/g,'│').replace(/[━═╌╍┄┅┈┉↑↓]/g,'─')
+        .replace(/[┝-┣╞-╠]/g,'├').replace(/[┥-┫╡-╣]/g,'┤')
+        .replace(/[┭-┳╤-╦]/g,'┬').replace(/[┵-┻╧-╩]/g,'┴').replace(/[┽-╋╪-╬]/g,'┼');
+      // A plain rule printed by an application has no junctions or styling.
+      // Keep unstyled rules if they bound tmux's dotted filler instead.
+      if (/^─+$/.test(row) && cell.isAttributeDefault() &&
+          buffer.getLine(buffer.viewportY+y+1)?.getCell(0, cell)?.getCode() !== 0xb7) row = '';
+    }
+    rows.push(row.padEnd(xterm.cols));
+  }
+  return rows;
+}
+
+// A tmux split spans its parent rectangle, even when it only occupies a
+// few rows of the terminal. Recurse into each side to find nested splits.
+// Bounds are inclusive. A status line may occupy either outer edge.
+function tmuxDividers(rows) {
+  const splits = [];
+  if (!rows.length) return splits;
+  // Another attached client can keep the tmux window smaller than the
+  // browser. The frame next to tmux's dotted padding is not a divider.
+  const edge = rows.findIndex((row,y) => /^[─┴┼]+[┘┛╝]?·*$/.test(row) && /^·+$/.test(rows[y+1]));
+  let first = 0, last = edge < 0 ? rows.length - 1 : edge - 1;
+  const padding = rows[Math.floor(last / 2)]?.match(/[│┤┐┓╗]·+$/);
+  const rightEdge = padding ? padding.index - 1 : rows[0].length - 1;
+  const title = row => /^──.*──$/.test(row.slice(0, rightEdge+1));
+  // A title with an outward-facing junction can follow up to five
+  // status rows. Never skip over another border to reach a title.
+  for (let i = 0; i <= Math.min(5,last); i++) {
+    if (!rows[i].trim()) continue;
+    if (title(rows[i]) && rows[i].includes('┬')) first = i;
+    break;
+  }
+  for (let i = last; i >= Math.max(first,last-5); i--) {
+    if (!rows[i].trim()) continue;
+    if (title(rows[i]) && rows[i].includes('┴')) last = i;
+    break;
+  }
+  const hasTitles = [rows[first],rows[first+1],rows[last-1],rows[last]].some(row => row && title(row));
+  function visit(left, top, right, bottom) {
+    for (let x = left + 1; x < right; x++) {
+      let from = top, to = bottom;
+      if (top === first && !'│├┤┼'.includes(rows[top][x])) from++;
+      if (bottom === last && !'│├┤┼'.includes(rows[bottom][x])) to--;
+      if (rows[from]?.[x] === '┬') from++;
+      if (rows[to]?.[x] === '┴') to--;
+      // A pane title can cover a T junction, but a short segment still
+      // needs at least one vertical stroke, not just a row of crosses.
+      if (from > to) continue;
+      let y = from;
+      let stroke = false;
+      while (y <= to && '│├┤┼'.includes(rows[y][x])) {
+        if (rows[y][x] === '│') stroke = true;
+        y++;
+      }
+      if (y <= to || !stroke) continue;
+      // At a cross, the upper and lower borders may belong to different
+      // splits even though they are perfectly aligned on screen.
+      for (let i = from; i <= to; i++) {
+        if (rows[i][x] !== '┼') continue;
+        if (i > from) splits.push({vertical:true, at:x, from, to:i-1});
+        from = i+1;
+      }
+      if (from <= to) splits.push({vertical:true, at:x, from, to});
+      visit(left, top, x - 1, bottom);
+      visit(x + 1, top, right, bottom);
+      return;
+    }
+    for (let y = top + 1; y < bottom; y++) {
+      const row = rows[y];
+      if (left && !'├┼'.includes(row[left-1])) continue;
+      if (right < rightEdge && !'┤┼'.includes(row[right+1])) continue;
+      const part = row.slice(left, right+1);
+      // With pane-border-status enabled, tmux embeds titles between strokes.
+      if (!/^[─┬┴┼]+$/.test(part) && !(hasTitles && /^──.*──$/.test(part))) continue;
+      // Skip the outer pane title next to a top or bottom status bar.
+      if (y === first+1 || y === last-1) continue;
+      splits.push({vertical:false, at:y, from:left, to:right});
+      visit(left, top, right, y - 1);
+      visit(left, y + 1, right, bottom);
+      return;
+    }
+  }
+  visit(0, first, rightEdge, last);
+  return splits;
+}
+
 let tmuxResizeFrame = 0;
+let tmuxHandleLayout = '';
+let stopTmuxDrag;
 
-function terminalRows(t) {
-  const cols = t.xterm.cols;
-  return [...t.outputNode.querySelectorAll('.xterm-rows > div')].slice(0, t.xterm.rows).map((node) => {
-    const chars = Array.from(node.textContent || '').slice(0, cols);
-    const styled = [];
-    let column = 0;
-    for (const span of node.querySelectorAll(':scope > span')) {
-      const colored = /(?:^|;)\s*color\s*:/.test(span.getAttribute('style') || '');
-      for (const char of Array.from(span.textContent || '')) {
-        if (column >= cols) break;
-        styled[column++] = colored;
-      }
-    }
-    while (chars.length < cols) chars.push(' ');
-    while (styled.length < cols) styled.push(false);
-    return {chars, styled};
-  });
-}
-
-function tmuxSplitPositions(t) {
-  const rows = terminalRows(t);
-  if (!rows.length || !t.xterm.cols) return {vertical:[], horizontal:[]};
-  const verticalColumns = [];
-  const minimumVerticalRun = Math.max(6, Math.floor(rows.length * .22));
-  for (let column = 0; column < t.xterm.cols; column++) {
-    let run = 0;
-    let longestRun = 0;
-    const junctionRows = [];
-    rows.forEach((row, index) => {
-      if (row.styled[column] && (verticalBorderGlyphs.has(row.chars[column]) || verticalJunctionGlyphs.has(row.chars[column]))) {
-        run++;
-        longestRun = Math.max(longestRun, run);
-      } else {
-        run = 0;
-      }
-      if (row.styled[column] && verticalJunctionGlyphs.has(row.chars[column])) junctionRows.push(index);
-    });
-    const junctionAtEdge = junctionRows.some((index) => index <= 2 || index >= rows.length - 3);
-    if (longestRun >= minimumVerticalRun && junctionAtEdge) {
-      verticalColumns.push(column);
-    }
-  }
-  const vertical = [];
-  for (const column of verticalColumns) {
-    if (!vertical.length || column > vertical[vertical.length - 1] + 1) vertical.push(column);
-    else vertical[vertical.length - 1] = Math.round((vertical[vertical.length - 1] + column) / 2);
-  }
-  const horizontal = [];
-  const minimumHorizontalRun = Math.max(10, Math.floor(t.xterm.cols * .25));
-  rows.forEach((row, index) => {
-    let run = 0;
-    let longestRun = 0;
-    for (let column = 0; column < row.chars.length; column++) {
-      if (row.styled[column] && horizontalBorderGlyphs.has(row.chars[column])) {
-        run++;
-        longestRun = Math.max(longestRun, run);
-      } else {
-        run = 0;
-      }
-    }
-    if (index > 0 && longestRun >= minimumHorizontalRun) horizontal.push(index);
-  });
-  return {vertical, horizontal};
-}
-
-function bindTmuxResizeHandle(handle, axis) {
-  handle.onpointerdown = (event) => {
-    if (event.button !== 0) return;
-    const t = state.terminals.get(state.activeTerminal);
-    const screen = t?.outputNode.querySelector('.xterm-screen');
-    if (!t?.session || t.ended || !screen) return;
-    const rect = screen.getBoundingClientRect();
-    const cellSize = axis === 'x' ? rect.width / t.xterm.cols : rect.height / t.xterm.rows;
-    if (!Number.isFinite(cellSize) || cellSize <= 0) return;
+function bindTmuxResizeHandle(handle, t, split, cellSize) {
+  const {vertical,at,from,to} = split;
+  handle.onpointerdown = event => {
+    if (event.button !== 0 || stopTmuxDrag || t.id !== state.activeTerminal || t.ended) return;
     event.preventDefault();
-    handle.setPointerCapture?.(event.pointerId);
+    handle.setPointerCapture(event.pointerId);
     handle.classList.add('dragging');
-    let last = axis === 'x' ? event.clientX : event.clientY;
-    let carry = 0;
-    let frame = 0;
-    let pending = 0;
+    const pos = e => vertical ? e.clientX : e.clientY;
+    const limit = (vertical ? t.xterm.cols : t.xterm.rows) - 2;
+    const tracking = ['drag','any'].includes(t.xterm.modes.mouseTrackingMode);
+    // Press on a straight stroke close to the grip. The midpoint may be
+    // a junction with another split, or part of a pane title.
+    const grid = tmuxBorderRows(t.xterm);
+    let anchor = to;
+    while (anchor > from && (vertical ? grid[anchor]?.[at] !== '│' : grid[at]?.[anchor] !== '─')) anchor--;
+    const mouse = (code, n, end = 'M') => '\x1b[<' + code + ';' +
+      (vertical ? n+1 : anchor+1) + ';' + (vertical ? anchor+1 : n+1) + end;
+    const input = data => send({type:'terminal_input', terminal_id:t.id, data});
+    let target = at, sent = at, frame = 0, pressed = false;
     const flush = () => {
       frame = 0;
-      carry += pending;
-      pending = 0;
-      const cells = carry > 0 ? Math.floor(carry / cellSize) : Math.ceil(carry / cellSize);
-      if (!cells) return;
-      carry -= cells * cellSize;
-      if (axis === 'x') sendTmuxResize(t, cells > 0 ? 'right' : 'left', cells);
-      else sendTmuxResize(t, cells > 0 ? 'down' : 'up', cells);
+      if (target === sent || t.ended || t.id !== state.activeTerminal) return;
+      if (tracking) {
+        input((pressed ? '' : mouse(0,at)) + mouse(32,target));
+        pressed = true;
+      } else {
+        const direction = vertical ? (target > sent ? 'right' : 'left') : (target > sent ? 'down' : 'up');
+        sendTmuxResize(t, direction, target - sent);
+      }
+      sent = target;
     };
-    const move = (next) => {
-      next.preventDefault();
-      const value = axis === 'x' ? next.clientX : next.clientY;
-      pending += value - last;
-      last = value;
+    function move(next) {
+      if (next.pointerId !== event.pointerId) return;
+      target = Math.min(limit, Math.max(1, at + Math.round((pos(next) - pos(event)) / cellSize)));
+      const offset = (target - at) * cellSize;
+      handle.style.transform = (vertical ? 'translateX(' : 'translateY(') + offset + 'px)';
       if (!frame) frame = requestAnimationFrame(flush);
-    };
-    const finish = (next) => {
-      next?.preventDefault();
-      if (frame) cancelAnimationFrame(frame);
-      flush();
+    }
+    function finish(next) {
+      if (next?.pointerId != null && next.pointerId !== event.pointerId) return;
+      if (next?.type === 'pointerup') move(next);
+      cancelAnimationFrame(frame);
+      if (next?.type === 'pointerup') flush();
+      if (pressed && !t.ended) input(mouse(0,sent,'m'));
+      handle.onpointermove = handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = null;
+      window.removeEventListener('blur', finish);
       handle.classList.remove('dragging');
-      handle.releasePointerCapture?.(event.pointerId);
-      handle.onpointermove = null;
-      handle.onpointerup = null;
-      handle.onpointercancel = null;
+      handle.style.transform = '';
+      if (handle.hasPointerCapture(event.pointerId)) handle.releasePointerCapture(event.pointerId);
+      stopTmuxDrag = null;
       scheduleTmuxResizeUpdate(t);
-    };
+    }
+    stopTmuxDrag = finish;
     handle.onpointermove = move;
-    handle.onpointerup = finish;
-    handle.onpointercancel = finish;
+    handle.onpointerup = handle.onpointercancel = handle.onlostpointercapture = finish;
+    window.addEventListener('blur', finish);
   };
 }
 
 function updateTmuxResizeHandles() {
   const t = state.terminals.get(state.activeTerminal);
-  if (tmuxResizeHandles.querySelector('.dragging')) return;
-  tmuxResizeHandles.replaceChildren();
+  if (stopTmuxDrag) return;
   const screen = t?.outputNode.querySelector('.xterm-screen');
-  if (!t?.session || t.ended || !screen || !t.xterm.cols || !t.xterm.rows) {
-    tmuxResizeHandles.classList.add('hidden');
-    return;
-  }
-  const splits = tmuxSplitPositions(t);
-  if (!splits.vertical.length && !splits.horizontal.length) {
+  const rect = screen?.getBoundingClientRect();
+  const splits = t?.session && !t.ended && rect?.width && rect.height ?
+    tmuxDividers(tmuxBorderRows(t.xterm)) : [];
+  if (!splits.length) {
+    tmuxHandleLayout = '';
+    tmuxResizeHandles.replaceChildren();
     tmuxResizeHandles.classList.add('hidden');
     return;
   }
   tmuxResizeHandles.classList.remove('hidden');
-  const screenRect = screen.getBoundingClientRect();
-  const hostRect = tmuxResizeHandles.getBoundingClientRect();
-  const cellWidth = screenRect.width / t.xterm.cols;
-  const cellHeight = screenRect.height / t.xterm.rows;
-  const offsetX = screenRect.left - hostRect.left;
-  const offsetY = screenRect.top - hostRect.top;
-  for (const column of splits.vertical) {
-    const handle = element('button', 'tmux-resize-handle vertical');
+  const host = tmuxResizeHandles.getBoundingClientRect();
+  const dx = rect.left - host.left, dy = rect.top - host.top;
+  const w = rect.width / t.xterm.cols, h = rect.height / t.xterm.rows;
+  const key = JSON.stringify([t.id,dx,dy,w,h,splits]);
+  if (key === tmuxHandleLayout) return;
+  tmuxHandleLayout = key;
+  tmuxResizeHandles.replaceChildren();
+  for (const split of splits) {
+    const {vertical,at,from,to} = split;
+    const handle = element('button', 'tmux-resize-handle ' + (vertical ? 'vertical' : 'horizontal'));
     handle.type = 'button';
-    handle.setAttribute('aria-label', '拖动调整第 ' + (column + 1) + ' 列的 tmux 分隔线');
+    handle.setAttribute('aria-label', '拖动调整第 ' + (at+1) + (vertical ? ' 列' : ' 行') + '的 tmux 分隔线');
     handle.title = '拖动调整这条 tmux 分隔线';
-    handle.style.left = `${offsetX + (column + .5) * cellWidth - 4.5}px`;
-    handle.style.top = `${offsetY + screenRect.height - 42}px`;
-    bindTmuxResizeHandle(handle, 'x');
-    tmuxResizeHandles.append(handle);
-  }
-  for (const row of splits.horizontal) {
-    const handle = element('button', 'tmux-resize-handle horizontal');
-    handle.type = 'button';
-    handle.setAttribute('aria-label', '拖动调整第 ' + (row + 1) + ' 行的 tmux 分隔线');
-    handle.title = '拖动调整这条 tmux 分隔线';
-    handle.style.left = `${offsetX + screenRect.width - 42}px`;
-    handle.style.top = `${offsetY + (row + .5) * cellHeight - 4.5}px`;
-    bindTmuxResizeHandle(handle, 'y');
+    const length = Math.min(42, (to-from+1) * (vertical ? h : w));
+    handle.style[vertical ? 'height' : 'width'] = length + 'px';
+    handle.style.left = dx + (vertical ? (at+.5)*w - 4.5 : (to+1)*w - length) + 'px';
+    handle.style.top = dy + (vertical ? (to+1)*h - length : (at+.5)*h - 4.5) + 'px';
+    bindTmuxResizeHandle(handle, t, split, vertical ? w : h);
     tmuxResizeHandles.append(handle);
   }
 }
 
 function scheduleTmuxResizeUpdate(t = state.terminals.get(state.activeTerminal)) {
-  if (!t || t.id !== state.activeTerminal || tmuxResizeFrame) return;
+  if (!t?.session || t.id !== state.activeTerminal || tmuxResizeFrame) return;
   tmuxResizeFrame = requestAnimationFrame(() => {
     tmuxResizeFrame = 0;
     updateTmuxResizeHandles();
@@ -795,6 +834,7 @@ function focusTerminal() {
 }
 
 function showTerminal(terminal, reveal = true) {
+  stopTmuxDrag?.();
   resumeTab = null;
   try {
     if (terminal?.session) sessionStorage.setItem('cwb-active-tab',JSON.stringify({deviceID:terminal.deviceID,session:terminal.session}));
@@ -967,32 +1007,45 @@ function cellFromPointer(t, event) {
   };
 }
 function tmuxSelectionRegion(t, origin) {
-  const splits = tmuxSplitPositions(t);
   const region = {left:0, right:t.xterm.cols - 1, top:0, bottom:t.xterm.rows - 1};
-  for (const column of splits.vertical) {
-    if (origin.column <= column) region.right = Math.min(region.right, column - 1);
-    else region.left = Math.max(region.left, column + 1);
-  }
-  for (const row of splits.horizontal) {
-    if (origin.row <= row) region.bottom = Math.min(region.bottom, row - 1);
-    else region.top = Math.max(region.top, row + 1);
+  const splits = tmuxDividers(tmuxBorderRows(t.xterm));
+  if (!splits.length) return null;
+  for (const {vertical, at, from, to} of splits) {
+    const across = vertical ? origin.row : origin.column;
+    if (across < from || across > to) continue;
+    if (vertical) {
+      if (origin.column <= at) region.right = Math.min(region.right, at - 1);
+      else region.left = Math.max(region.left, at + 1);
+    } else {
+      if (origin.row <= at) region.bottom = Math.min(region.bottom, at - 1);
+      else region.top = Math.max(region.top, at + 1);
+    }
   }
   return region.left <= region.right && region.top <= region.bottom ? region : null;
 }
-function clipTerminalSelection(t, region) {
-  if (!region || !t.xterm.hasSelection()) return;
-  const position = t.xterm.getSelectionPosition();
-  if (!position) return;
-  let start = position.start;
-  let end = position.end;
-  if (start.y > end.y || start.y === end.y && start.x > end.x) [start, end] = [end, start];
-  start = {x:Math.max(region.left, Math.min(region.right, start.x)), y:Math.max(region.top, Math.min(region.bottom, start.y))};
-  end = {x:Math.max(region.left, Math.min(region.right, end.x)), y:Math.max(region.top, Math.min(region.bottom, end.y))};
-  if (end.y < start.y || end.y === start.y && end.x < start.x) return t.xterm.clearSelection();
-  t.xterm.select(start.x, start.y, (end.y - start.y) * t.xterm.cols - start.x + end.x);
+function selectedTerminalText(t) {
+  const {xterm, selectionRegion:region} = t;
+  if (!region) return xterm.getSelection();
+  const position = xterm.getSelectionPosition();
+  if (!position) return '';
+  const {start,end} = position;
+  const buffer = xterm.buffer.active;
+  // xterm.select() spans entire intermediate rows. Slice every row by
+  // terminal cells so copying multiple lines cannot include a neighbor.
+  const lines = [];
+  const first = Math.max(start.y, buffer.viewportY + region.top);
+  const last = Math.min(end.y, buffer.viewportY + region.bottom);
+  for (let y = first; y <= last; y++) {
+    const left = y === start.y ? Math.max(start.x, region.left) : region.left;
+    const right = y === end.y ? Math.min(end.x, region.right+1) : region.right+1;
+    if (right <= left) continue;
+    const line = buffer.getLine(y);
+    if (line) lines.push(line.translateToString(true, left, right).replace(/ +$/, ''));
+  }
+  return lines.join('\n');
 }
 async function copySelection(t, automatic = false) {
-  const text = t?.xterm.getSelection();
+  const text = selectedTerminalText(t);
   if (!text) {
     if (!automatic) terminalNotice('请先在终端里拖选文字');
     return;
@@ -1005,7 +1058,7 @@ async function copySelection(t, automatic = false) {
   if (!copied) copied = copyViaEvent(text, t.xterm.textarea);
   showCopyResult(copied);
   if (copied) {
-    if (!automatic && t.xterm.getSelection() === text) t.xterm.clearSelection();
+    if (!automatic && selectedTerminalText(t) === text) t.xterm.clearSelection();
   } else if (automatic) {
     terminalNotice('浏览器限制了自动复制，请用系统复制快捷键');
   } else {
@@ -1014,6 +1067,12 @@ async function copySelection(t, automatic = false) {
 }
 function bindTerminalClipboard(t) {
   const {xterm,outputNode} = t;
+  outputNode.addEventListener('copy', event => {
+    if (!t.selectionRegion || !xterm.hasSelection() || !event.clipboardData) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.clipboardData.setData('text/plain', selectedTerminalText(t));
+  }, true);
   outputNode.addEventListener('keydown', (event) => {
     if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
     if (event.key.toLowerCase() === 'v' && (event.metaKey || !macKeyboard)) {
@@ -1034,7 +1093,16 @@ function bindTerminalClipboard(t) {
     if (!screen) return;
     const tracking = xterm.modes.mouseTrackingMode !== 'none';
     const origin = t.session ? cellFromPointer(t, event) : null;
-    const selectionRegion = origin ? tmuxSelectionRegion(t, origin) : null;
+    const region = t.selectionRegion = origin ? tmuxSelectionRegion(t, origin) : null;
+    const highlight = screen.querySelector('.xterm-selection');
+    screen.classList.toggle('pane-selection', !!region);
+    if (highlight) {
+      const x = n => n * 100 / xterm.cols + '%';
+      const y = n => n * 100 / xterm.rows + '%';
+      highlight.style.clipPath = region ? 'inset(' + [
+        y(region.top),x(xterm.cols-region.right-1),y(xterm.rows-region.bottom-1),x(region.left)
+      ].join(' ') + ')' : '';
+    }
     const passDrag = tracking && (macKeyboard ? event.metaKey : event.ctrlKey);
     const force = event.shiftKey || (macKeyboard && event.altKey);
     const gesture = new AbortController();
@@ -1089,7 +1157,6 @@ function bindTerminalClipboard(t) {
       gesture.abort();
       if (pending) start(false);
       else if (up.isTrusted && t.id === state.activeTerminal && xterm.hasSelection()) {
-        clipTerminalSelection(t, selectionRegion);
         copySelection(t, true);
       }
     }, opts);
@@ -1157,6 +1224,7 @@ new ResizeObserver(() => {
 
 function finishTerminal(t, reason) {
   if (!t || t.ended) return;
+  if (t.id === state.activeTerminal) stopTmuxDrag?.();
   clearTimeout(t.openTimer);
   clearTimeout(t.timeout);
   t.ended = true;
@@ -1168,6 +1236,7 @@ function finishTerminal(t, reason) {
 }
 
 function closeTerminal(t, sync = true) {
+  if (t.id === state.activeTerminal) stopTmuxDrag?.();
   if (sync && t.session) changeTab('tab_remove', t);
   if (t.saved) return;
   clearTimeout(t.openTimer);

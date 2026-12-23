@@ -39,7 +39,8 @@ Press `Ctrl+C` in the startup shell to stop the gateway and connector. tmux sess
 | Control | What it does |
 | --- | --- |
 | **终端工作区** · Sessions | Search hosts and sessions, open several terminals, resize panes or drag items to reorder them. Closing a tmux tab leaves the session running. Ending the session requires confirmation. |
-| **划选即复制** · Copy on select | Drag to copy text to your local clipboard on release. Selection is clipped to the tmux pane where the drag starts, so adjacent panes are not included. Double-click a word or triple-click a line. Clicks and scrolling still work in tmux. When tmux shows split lines, a small handle appears at the bottom of each vertical divider and at the right end of each horizontal divider. Codex and Gemini OSC 52 copy requests also try to write to the local clipboard, with a text fallback when the browser blocks it. |
+| **划选即复制** · Copy on select | Drag to copy to the local clipboard on release. Multiline selections stay inside the starting pane. Double-click a word or triple-click a line. Clicks and scrolling still work in tmux. Codex and Gemini OSC 52 requests also try to write to the local clipboard, with a text fallback if the browser blocks a write. |
+| **分屏** · Resize panes | Drag the grip at the bottom of a vertical divider or the right end of a horizontal one. Grips follow terminal cells, including when text contains wide characters. Enable `tmux set -g mouse on` to move the specific divider you grab. |
 | **字体大小** · Font size | Use `A−` and `A+` in the terminal toolbar. The 10–24px choice is saved in this browser and applies to open and new terminals. Middle-click a terminal tab to close it. |
 | **打开终端** · Shell | Start a temporary login shell. Use tmux for long-running jobs. |
 | **资源监控** · Metrics | Inspect per-GPU utilization, VRAM, temperature and power. The yellow **CPU load** card is the 1, 5 and 15 minute system load average, not a CPU percentage. Filter processes by name or PID. Metrics are sampled every five seconds. |
@@ -97,7 +98,9 @@ go vet ./...
 node --check web/app.js
 ```
 
-The browser assets are checked in. Node.js is only needed for the optional syntax check. See [agent](internal/agent), [gateway](internal/server), [protocol](internal/protocol) and [web UI](web).
+The browser assets are checked in. Node.js is optional for development. See [agent](internal/agent), [gateway](internal/server), [protocol](internal/protocol) and [web UI](web).
+
+On Linux with tmux, Node.js and Playwright (including Chromium), run `go build -o workbench ./cmd/workbench` followed by `node --test scripts/test-dividers.cjs`. Set `CHROME_BIN` to use a local Chrome installation. The test starts an isolated gateway and tmux server to check wide text, nested splits, dragging and multiline copying.
 
 ## License
 
