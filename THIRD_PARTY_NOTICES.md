@@ -1,6 +1,6 @@
 # Third-party notices
 
-The project [MIT license](LICENSE) covers the original Compute Workbench code.
+The project [MIT-0 license](LICENSE) covers the original Compute Workbench code.
 These dependencies retain their own licenses. Keep the notices when redistributing the corresponding code or binaries.
 
 | Component | Version | Use | License |
