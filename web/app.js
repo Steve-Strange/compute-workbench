@@ -604,7 +604,8 @@ function meter(value) {
 
 function renderMetrics(snap, gpus) {
   const memory = snap.memory || {};
-  const load = (snap.load || '').trim().split(/\s+/).slice(0,3).map(parseFloat);
+  const cpu = typeof snap.cpu_percent === 'number' && Number.isFinite(snap.cpu_percent)
+    ? Math.min(100, Math.max(0, snap.cpu_percent)) : NaN;
   const avg = gpus.reduce((n,g) => n + g.utilization_percent, 0) / gpus.length;
   const used = gpus.reduce((n,g) => n + g.memory_used_bytes, 0);
   const total = gpus.reduce((n,g) => n + g.memory_total_bytes, 0);
@@ -612,7 +613,7 @@ function renderMetrics(snap, gpus) {
     ['gpu','GPU 利用率',percent(avg), '', avg, gpus.map((g) => g.utilization_percent)],
     ['memory','显存占用',total ? number(gib(used)) : '—',total ? '/ ' + number(gib(total)) + ' GiB' : '',100*used/total],
     ['drive','系统内存',memory.total_bytes ? number(gib(memory.used_bytes)) : '—',memory.total_bytes ? '/ ' + number(gib(memory.total_bytes)) + ' GiB' : '',100*memory.used_bytes/memory.total_bytes],
-    ['activity','CPU 负载',number(load[0]),Number.isFinite(load[0]) ? '1 分钟' : '', NaN, load],
+    ['activity','CPU 利用率',percent(cpu),Number.isFinite(cpu) ? '' : '等待采样', cpu, Number.isFinite(cpu) ? [cpu] : []],
   ];
   const grid = $('metrics');
   if (!grid.children.length) {
@@ -636,16 +637,17 @@ function renderMetrics(snap, gpus) {
     item.querySelector('.metric-label > span')?.remove();
     item.title = label + ' · 点击查看资源监控';
     if (key === 'activity') {
-      if (!Number.isFinite(load[0])) return;
-      const max = Math.max(1, ...samples.filter(Number.isFinite));
+      if (!Number.isFinite(cpu)) {
+        item.title = '等待 CPU 使用率采样';
+        return;
+      }
       samples.forEach((n,i) => {
         if (!Number.isFinite(n)) return;
-        const reading = element('span', 'reading');
-        reading.title = [1,5,15][i] + ' 分钟 · ' + number(n);
-        reading.style.setProperty('--amount', (n/max*100) + '%');
-        plot.append(reading);
+        const bar = meter(n);
+        bar.title = 'CPU 使用率 · ' + percent(n);
+        plot.append(bar);
       });
-      item.title = '过去 1、5、15 分钟的系统负载平均值，不是 CPU 百分比 · ' + samples.map(number).join(' / ');
+      item.title = '最近采样周期的 CPU 使用率 · ' + percent(cpu);
     } else if (samples) {
       item.title = gpus.map((g) => 'GPU ' + g.index + ' · ' + percent(g.utilization_percent)).join('\n');
       for (const n of samples) plot.append(meter(n));

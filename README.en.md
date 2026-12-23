@@ -43,7 +43,7 @@ Press `Ctrl+C` in the startup shell to stop the gateway and connector. tmux sess
 | **分屏** · Resize panes | Drag the grip at the bottom of a vertical divider or the right end of a horizontal one. Grips follow terminal cells, including when text contains wide characters. Enable `tmux set -g mouse on` to move the specific divider you grab. |
 | **字体大小** · Font size | Use `A−` and `A+` in the terminal toolbar. The 10–24px choice is saved in this browser and applies to open and new terminals. Middle-click a terminal tab to close it. |
 | **打开终端** · Shell | Start a temporary login shell. Use tmux for long-running jobs. |
-| **资源监控** · Metrics | Inspect per-GPU utilization, VRAM, temperature and power. The yellow **CPU load** card is the 1, 5 and 15 minute system load average, not a CPU percentage. Filter processes by name or PID. Metrics are sampled every five seconds. |
+| **资源监控** · Metrics | Inspect per-GPU utilization, VRAM, temperature and power. The yellow **CPU utilization** card shows the CPU usage percentage from the latest sampling interval. Filter processes by name or PID. Metrics are sampled every five seconds. |
 | **文件互传** · Transfer | Select files on the left and a destination on the right. Transfers use a separate stream, verify SHA-256 and refuse overwrites. |
 
 | [GPU and process view](docs/images/monitor.png) | [Host-to-host file copy](docs/images/transfer.png) |

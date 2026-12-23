@@ -33,6 +33,8 @@ type Agent struct {
 	conn      *websocket.Conn
 	termMu    sync.Mutex
 	terminals map[string]*terminal
+	cpuMu     sync.Mutex
+	cpuPrev   cpuTicks
 }
 
 type terminal struct {
@@ -49,7 +51,7 @@ type Snapshot struct {
 	Hostname     string       `json:"hostname"`
 	Platform     string       `json:"platform"`
 	Collected    time.Time    `json:"collected_at"`
-	Load         string       `json:"load,omitempty"`
+	CPUPercent   *float64     `json:"cpu_percent,omitempty"`
 	Memory       Memory       `json:"memory"`
 	GPUs         []GPU        `json:"gpus"`
 	GPUProcesses []GPUProcess `json:"gpu_processes"`
@@ -333,7 +335,7 @@ func (a *Agent) closeTerminals() {
 }
 
 func (a *Agent) sendSnapshot() error {
-	snapshot := collectSnapshot(a.cfg.DeviceID, a.cfg.Label, int64(time.Since(a.startedAt).Seconds()))
+	snapshot := a.collectSnapshot(a.cfg.DeviceID, a.cfg.Label, int64(time.Since(a.startedAt).Seconds()))
 	return a.send(protocol.Message{Type: "heartbeat", DeviceID: a.cfg.DeviceID, Payload: snapshot})
 }
 
@@ -410,7 +412,7 @@ func listSessions() ([]Session, string) {
 	return sessions, ""
 }
 
-func collectSnapshot(deviceID, label string, uptime int64) Snapshot {
+func (a *Agent) collectSnapshot(deviceID, label string, uptime int64) Snapshot {
 	host := hostname()
 	sessions, problem := listSessions()
 	snapshot := Snapshot{
@@ -419,7 +421,7 @@ func collectSnapshot(deviceID, label string, uptime int64) Snapshot {
 		Hostname:     host,
 		Platform:     runtime.GOOS + "/" + runtime.GOARCH,
 		Collected:    time.Now().UTC(),
-		Load:         loadAverage(),
+		CPUPercent:   a.cpuPercent(),
 		Memory:       memoryInfo(),
 		GPUs:         gpuInfo(),
 		GPUProcesses: gpuProcesses(),
@@ -446,11 +448,64 @@ func runOutput(timeout time.Duration, name string, args ...string) (string, erro
 	return string(output), err
 }
 
-func loadAverage() string {
-	if output, err := runOutput(time.Second, "cat", "/proc/loadavg"); err == nil {
-		return strings.TrimSpace(output)
+type cpuTicks struct {
+	total uint64
+	idle  uint64
+}
+
+func readCPUTicks() (cpuTicks, bool) {
+	data, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return cpuTicks{}, false
 	}
-	return ""
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 9 || fields[0] != "cpu" {
+			continue
+		}
+		var values [8]uint64
+		for i := range values {
+			value, err := strconv.ParseUint(fields[i+1], 10, 64)
+			if err != nil {
+				return cpuTicks{}, false
+			}
+			values[i] = value
+		}
+		var total uint64
+		for _, value := range values {
+			total += value
+		}
+		return cpuTicks{total: total, idle: values[3] + values[4]}, true
+	}
+	return cpuTicks{}, false
+}
+
+func cpuUsage(previous, current cpuTicks) (float64, bool) {
+	if current.total <= previous.total || current.idle < previous.idle {
+		return 0, false
+	}
+	totalDelta := current.total - previous.total
+	idleDelta := current.idle - previous.idle
+	if totalDelta == 0 || idleDelta > totalDelta {
+		return 0, false
+	}
+	return 100 * float64(totalDelta-idleDelta) / float64(totalDelta), true
+}
+
+func (a *Agent) cpuPercent() *float64 {
+	current, ok := readCPUTicks()
+	if !ok {
+		return nil
+	}
+	a.cpuMu.Lock()
+	previous := a.cpuPrev
+	a.cpuPrev = current
+	a.cpuMu.Unlock()
+	value, ok := cpuUsage(previous, current)
+	if !ok {
+		return nil
+	}
+	return &value
 }
 
 func memoryInfo() Memory {
