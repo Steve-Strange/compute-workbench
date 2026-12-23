@@ -17,6 +17,7 @@ const (
 
 type Message struct {
 	File       *FileSpec `json:"file,omitempty"`
+	TabBefore  *TabRef   `json:"tab_before,omitempty"`
 	Type       string    `json:"type"`
 	RequestID  string    `json:"request_id,omitempty"`
 	DeviceID   string    `json:"device_id,omitempty"`
@@ -29,6 +30,11 @@ type Message struct {
 	Cols       uint16    `json:"cols,omitempty"`
 	Error      string    `json:"error,omitempty"`
 	Payload    any       `json:"payload,omitempty"`
+}
+
+type TabRef struct {
+	Device  string `json:"device_id"`
+	Session string `json:"session"`
 }
 
 type FileSpec struct {

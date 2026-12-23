@@ -257,7 +257,7 @@ func (s *Server) handleBrowserWebSocket(w http.ResponseWriter, r *http.Request) 
 
 func (s *Server) handleBrowserMessage(client *browserConn, message protocol.Message) {
 	switch message.Type {
-	case "tab_add", "tab_remove":
+	case "tab_add", "tab_remove", "tab_move":
 		s.updateTabs(client, message)
 		return
 	case "file_list", "file_copy", "file_cancel":
@@ -382,7 +382,7 @@ func (s *Server) stateLocked() map[string]any {
 			devices = append(devices, map[string]any{"device_id": id, "label": agent.label, "online": true, "snapshot": s.snapshots[id]})
 		}
 	}
-	return map[string]any{"devices": devices, "tabs": s.tabs}
+	return map[string]any{"devices": devices, "tabs": s.tabs, "tab_reordering": true}
 }
 
 func knownSet(devices []string) map[string]struct{} {

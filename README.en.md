@@ -39,9 +39,11 @@ Press `Ctrl+C` in the startup shell to stop the gateway and connector. tmux sess
 | Control | What it does |
 | --- | --- |
 | **终端工作区** · Sessions | Search hosts and sessions, open several terminals, resize panes or drag items to reorder them. Closing a tmux tab leaves the session running. Ending the session requires confirmation. |
-| **划选即复制** · Copy on select | Drag to copy to the local clipboard on release. Multiline selections stay inside the starting pane. Double-click a word or triple-click a line. Clicks and scrolling still work in tmux. Codex and Gemini OSC 52 requests also try to write to the local clipboard, with a text fallback if the browser blocks a write. |
+| **终端标签** · Tabs | Drag tabs left or right. Hold near the edge to scroll the tab bar. Use `Alt+←/→` on a focused tab to move it, or middle-click to close it. |
+| **划选即复制** · Copy on select | Drag to copy to the local clipboard on release. Multiline selections stay inside the starting pane. Double-click a word or triple-click a line. Codex and Gemini OSC 52 requests also try to write to the local clipboard, with a text fallback if the browser blocks a write. |
+| **跨页选择** · Select across pages | While dragging, scroll the wheel, press `Page Up` or `Page Down`, or hold the pointer near the top or bottom of the pane to scroll automatically. In tmux, enable mouse support with `tmux set -g mouse on`. |
 | **分屏** · Resize panes | Drag the grip at the bottom of a vertical divider or the right end of a horizontal one. Grips follow terminal cells, including when text contains wide characters. Enable `tmux set -g mouse on` to move the specific divider you grab. |
-| **字体大小** · Font size | Use `A−` and `A+` in the terminal toolbar. The 10–24px choice is saved in this browser and applies to open and new terminals. Middle-click a terminal tab to close it. |
+| **字体大小** · Font size | Use `A−` and `A+` in the terminal toolbar. The 10–24px choice is saved in this browser and applies to open and new terminals. |
 | **打开终端** · Shell | Start a temporary login shell. Use tmux for long-running jobs. |
 | **资源监控** · Metrics | Inspect per-GPU utilization, VRAM, temperature and power. The yellow **CPU utilization** card shows the CPU usage percentage from the latest sampling interval. Filter processes by name or PID. Metrics are sampled every five seconds. |
 | **文件互传** · Transfer | Select files on the left and a destination on the right. Transfers use a separate stream, verify SHA-256 and refuse overwrites. |
@@ -85,7 +87,7 @@ The UI is available at the same loopback URL on the gateway or a machine with th
 
 ## Boundaries
 
-- One trust domain, one shared token, one gateway. The session cookie expires when the gateway restarts. All logged-in browsers share the list of tmux tabs. Theme, widths and ordering are local to the browser.
+- One trust domain, one shared token, one gateway. The session cookie expires when the gateway restarts. All logged-in browsers share open tmux tabs and their order. Each browser saves its own theme, column widths and sidebar order.
 - Agents use the account's default tmux socket. Linux provides process and memory data. GPU metrics require `nvidia-smi`. The UI shows current use and does not reserve GPUs.
 - The file pane starts in the agent user's home directory or `WORKBENCH_FILE_ROOT`. Hidden entries, symlinks and recursive directory copies are excluded. This setting does not restrict shell access. Keep the page open during a transfer.
 - There is no per-user authorization, automatic failover or historical metrics database.

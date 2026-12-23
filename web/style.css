@@ -187,12 +187,17 @@ summary { cursor:pointer; }
 .terminal-toolbar { padding:0 10px 0 0; gap:3px; }
 .terminal-toolbar button svg { width:16px; }
 .terminal-tabs { display:flex; align-items:stretch; overflow-x:auto; min-width:0; height:100%; position:relative; scrollbar-width:thin; }
-.tab-group { position:relative; display:flex; gap:6px; align-items:center; padding:0 9px 0 15px; border-right:1px solid var(--line); }
+.tab-group { position:relative; display:flex; flex:none; gap:6px; align-items:center; padding:0 9px 0 15px; border-right:1px solid var(--line); }
 .tab-group.active { background:var(--hover); }
 .tab-group.active::after { content:""; position:absolute; bottom:0; inset-inline:0; background:var(--accent); height:2px; }
+.tab-group.being-moved { opacity:.35; }
+.tab-group.drag-preview { position:fixed; z-index:10; pointer-events:none; background:var(--raised); border:1px solid var(--accent); border-radius:5px; box-shadow:0 6px 22px #0207114d; }
+.tab-group.drop-before { box-shadow:inset 2px 0 var(--accent); }
+.tab-group.drop-after { box-shadow:inset -2px 0 var(--accent); }
 .terminal-label { display:flex; align-items:center; gap:9px; padding:0 16px; color:var(--sub); font-size:13px; white-space:nowrap; }
 .terminal-label svg { width:17px; }
-.terminal-tab { display:block; max-width:240px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--sub); font-size:12px; height:100%; }
+.terminal-tab { display:block; max-width:240px; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--sub); font-size:12px; height:100%; cursor:grab; user-select:none; }
+.being-moved .terminal-tab { cursor:grabbing; }
 .tab-group.active .terminal-tab,.terminal-tab:hover { color:var(--text); }
 .close-tab { border-radius:5px; padding:3px; color:var(--faint); }
 .close-tab:hover { color:var(--text); background:var(--line); }
@@ -425,9 +430,8 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 #terminal-hint { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #last-update { flex:none; }
 #terminal-stack .xterm .xterm-screen { cursor:text; }
-/* Let the clipped selection layer paint the highlight only once. */
-#terminal-stack .pane-selection .xterm-selection { width:100%; height:100%; pointer-events:none; }
-#terminal-stack .pane-selection .xterm-rows .xterm-decoration-top { background-color:transparent !important; }
+#terminal-stack .cwb-selection { position:absolute; inset:0; z-index:3; pointer-events:none; overflow:hidden; }
+#terminal-stack .cwb-selection div { position:absolute; background:#4d9de04f; }
 #manual-copy { padding:20px; }
 #manual-copy textarea { padding:10px; width:100%; height:160px; background:var(--field); color:var(--text); margin:12px 0; border-radius:6px; }
 #manual-copy button { float:right; margin-left:8px; }

@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -102,6 +103,39 @@ func TestSharedTabsAndFiles(t *testing.T) {
 	receive(b, "tabs")
 	if tabs := New(cfg).tabs; tabs.Version != 2 || len(tabs.Items) != 0 {
 		t.Fatal("tab removal not persisted")
+	}
+	// Session names can coincide on different hosts. Move only the requested tab.
+	tabs := []protocol.TabRef{
+		{Device: "one", Session: "demo"},
+		{Device: "one", Session: "extra"},
+		{Device: "two", Session: "demo"},
+	}
+	for _, tab := range tabs {
+		send(a, protocol.Message{Type: "tab_add", DeviceID: tab.Device, Session: tab.Session})
+		receive(b, "tabs")
+	}
+	move := protocol.Message{Type: "tab_move", DeviceID: "two", Session: "demo", TabBefore: &tabs[0]}
+	send(a, move)
+	broadcast := receive(b, "tabs").Payload.(map[string]any)
+	if broadcast["items"].([]any)[0].(map[string]any)["device_id"] != "two" {
+		t.Fatalf("second browser did not receive the move: %v", broadcast)
+	}
+	expected := []protocol.TabRef{tabs[2], tabs[0], tabs[1]}
+	moved := New(cfg).tabs
+	if !slices.Equal(moved.Items, expected) {
+		t.Fatalf("unexpected persisted order: %v", moved.Items)
+	}
+	move.TabBefore = &protocol.TabRef{Device: "one", Session: "already-closed"}
+	send(b, move)
+	receive(b, "tabs")
+	if after := New(cfg).tabs; after.Version != moved.Version || !slices.Equal(after.Items, expected) {
+		t.Fatalf("stale move changed the shared tabs: %v", after)
+	}
+	move.TabBefore = nil
+	send(b, move)
+	receive(b, "tabs")
+	if after := New(cfg).tabs; !slices.Equal(after.Items, tabs) {
+		t.Fatalf("move to end not persisted: %v", after.Items)
 	}
 	spec := &protocol.FileSpec{Path: "", Target: "two", Dir: "out"}
 	request := func(kind string) protocol.Message {

@@ -139,7 +139,11 @@ function setTerminalFontSize(size) {
   renderFontSize();
   for (const terminal of state.terminals.values()) {
     terminal.xterm.options.fontSize = terminalFontSize;
-    if (terminal.outputNode.isConnected) terminal.fit.fit();
+    if (terminal.outputNode.isConnected) {
+      terminal.fit.fit();
+      renderTerminalSelection(terminal);
+      scheduleTmuxResizeUpdate(terminal);
+    }
   }
 }
 fontSmaller.onclick = () => setTerminalFontSize(terminalFontSize - 1);
@@ -434,16 +438,17 @@ function renderDevices() {
 }
 
 // Keep the order in the DOM and in the device comparator used by snapshots and search.
-function sortable(list, selector, breakpoint, save) {
+function sortable(list, selector, breakpoint, save, onDragEnd) {
+  const controls = '.end-session, .close-tab';
   function moveItem(item, before) {
     if (before === item || before === item.nextElementSibling || before && before.parentElement !== list) return;
     list.insertBefore(item, before);
-    save([...list.children].filter(node => node.matches(selector)));
+    save([...list.children].filter(node => node.matches(selector)), item);
     item.scrollIntoView({block:'nearest', inline:'nearest'});
   }
   list.addEventListener('keydown', (event) => {
     const item = event.target.closest(selector);
-    if (!item || item.parentNode !== list || event.target.closest(".end-session") || !event.altKey || !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) return;
+    if (!item || item.parentNode !== list || event.target.closest(controls) || !event.altKey || !['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key)) return;
     event.preventDefault();
     if (['ArrowUp','ArrowLeft'].includes(event.key)) moveItem(item, item.previousElementSibling || item);
     else if (item.nextElementSibling?.matches(selector)) moveItem(item, item.nextElementSibling.nextElementSibling);
@@ -452,15 +457,34 @@ function sortable(list, selector, breakpoint, save) {
 
   list.addEventListener('pointerdown', (event) => {
     const item = event.target.closest(selector);
-    if (!item || item.parentNode !== list || event.target.closest(".end-session") || event.button || !event.isPrimary) return;
+    if (!item || item.parentNode !== list || event.target.closest(controls) || event.button || !event.isPrimary) return;
     // Keep a finger swipe on the rest of the card free for scrolling.
     if (event.pointerType !== 'mouse' && !event.target.closest('.grip')) return;
-    const horizontal = matchMedia('(max-width:'+breakpoint+'px)').matches;
+    const horizontal = breakpoint === null || matchMedia('(max-width:'+breakpoint+'px)').matches;
     const {pointerId,clientX,clientY} = event;
     const rect = item.getBoundingClientRect();
     const cancel = new AbortController();
     const options = {signal:cancel.signal};
-    let ghost, marker, before;
+    let ghost, marker, before, position, frame, edgeStep;
+    function mark() {
+      marker?.classList.remove('drop-before', 'drop-after');
+      const others = [...list.children].filter(node => node !== item && node.matches(selector));
+      before = others.find(node => {
+        const box = node.getBoundingClientRect();
+        return position < (horizontal ? box.left + box.width / 2 : box.top + box.height / 2);
+      });
+      marker = before || others.at(-1);
+      marker?.classList.add(before ? 'drop-before' : 'drop-after');
+    }
+    function scroll() {
+      frame = 0;
+      if (!edgeStep) return;
+      const old = list.scrollLeft;
+      list.scrollLeft += edgeStep;
+      if (list.scrollLeft === old) return;
+      mark();
+      frame = requestAnimationFrame(scroll);
+    }
     function move(e) {
       if (e.pointerId !== pointerId) return;
       if (!ghost) {
@@ -476,33 +500,36 @@ function sortable(list, selector, breakpoint, save) {
         item.classList.add('being-moved');
       }
       ghost.style.left = rect.left + e.clientX - clientX + 'px';
-      ghost.style.top = rect.top + e.clientY - clientY + 'px';
+      ghost.style.top = rect.top + (breakpoint === null ? 0 : e.clientY - clientY) + 'px';
       const edge = list.getBoundingClientRect();
-      if (horizontal) list.scrollLeft += e.clientX < edge.left+24 ? -14 : e.clientX > edge.right-24 ? 14 : 0;
-      else list.scrollTop += e.clientY < edge.top+24 ? -14 : e.clientY > edge.bottom-24 ? 14 : 0;
-      marker?.classList.remove('drop-before', 'drop-after');
-      const others = [...list.children].filter((node) => node !== item && node.matches(selector));
-      before = others.find((node) => {
-        const box = node.getBoundingClientRect();
-        return horizontal
-          ? rect.left + rect.width/2 + e.clientX - clientX < box.left + box.width/2
-          : rect.top + rect.height/2 + e.clientY - clientY < box.top + box.height/2;
-      });
-      marker = before || others.at(-1);
-      marker?.classList.add(before ? 'drop-before' : 'drop-after');
+      position = horizontal ? rect.left + rect.width / 2 + e.clientX - clientX : rect.top + rect.height / 2 + e.clientY - clientY;
+      if (breakpoint === null) {
+        edgeStep = e.clientX < edge.left + 24 ? -10 : e.clientX > edge.right - 24 ? 10 : 0;
+        if (edgeStep && !frame) frame = requestAnimationFrame(scroll);
+      } else if (horizontal) {
+        list.scrollLeft += e.clientX < edge.left+24 ? -14 : e.clientX > edge.right-24 ? 14 : 0;
+      } else {
+        list.scrollTop += e.clientY < edge.top+24 ? -14 : e.clientY > edge.bottom-24 ? 14 : 0;
+      }
+      mark();
     }
     function finish(e) {
       if (e.pointerId != null && e.pointerId !== pointerId) return;
       cancel.abort();
       if (!ghost) return;
+      cancelAnimationFrame(frame);
       marker?.classList.remove('drop-before', 'drop-after');
       item.classList.remove('being-moved');
       ghost.remove();
       if (list.hasPointerCapture(pointerId)) list.releasePointerCapture(pointerId);
       if (e.type === 'pointerup' && item.isConnected) moveItem(item, before || list.querySelector("details"));
+      onDragEnd?.();
     }
     window.addEventListener('pointermove', move, options);
     for (const type of ['pointerup','pointercancel','blur']) window.addEventListener(type, finish, options);
+    list.addEventListener('lostpointercapture', event => {
+      if (event.target === list) finish(event);
+    }, options);
   });
 }
 sortable(deviceList, '.device-item', 810, items => {
@@ -999,52 +1026,620 @@ function stripOsc52(t, payload) {
   }
   return visible;
 }
+function isStyledStatusRow(xterm, y, rightEdge) {
+  if (rightEdge < 0) return false;
+  const buffer = xterm.buffer.active;
+  const line = buffer.getLine(buffer.viewportY + y);
+  if (!line) return false;
+  const cell = buffer.getNullCell();
+  for (let x = 0; x <= rightEdge; x++) {
+    if (!line.getCell(x, cell)) return false;
+    if (cell.getWidth() === 0) continue;
+    if (cell.isAttributeDefault() || (cell.getBgColorMode() === 0 && !cell.isInverse())) return false;
+  }
+  return true;
+}
 function cellFromPointer(t, event) {
   const screen = t.outputNode.querySelector('.xterm-screen');
   if (!screen) return null;
   const rect = screen.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
   return {
     column: Math.max(0, Math.min(t.xterm.cols - 1, Math.floor((event.clientX - rect.left) / (rect.width / t.xterm.cols)))),
     row: Math.max(0, Math.min(t.xterm.rows - 1, Math.floor((event.clientY - rect.top) / (rect.height / t.xterm.rows)))),
   };
 }
 function tmuxSelectionRegion(t, origin) {
-  const region = {left:0, right:t.xterm.cols - 1, top:0, bottom:t.xterm.rows - 1};
-  const splits = tmuxDividers(tmuxBorderRows(t.xterm));
-  if (!splits.length) return null;
+  if (!t.session || t.xterm.buffer.active.type !== 'alternate') return null;
+  const rows = tmuxBorderRows(t.xterm);
+  if (!rows.length) return null;
+  const edge = rows.findIndex((row, y) => /^[─┴┼]+[┘┛╝]?·*$/.test(row) && /^·+$/.test(rows[y + 1]));
+  const last = edge < 0 ? rows.length - 1 : edge - 1;
+  const padding = rows[Math.floor(Math.max(0, last) / 2)]?.match(/[│┤┐┓╗]·+$/);
+  const rightEdge = padding ? padding.index - 1 : t.xterm.cols - 1;
+  if (last < 0 || rightEdge < 0 || origin.column > rightEdge || origin.row > last) return null;
+  const region = {left:0, right:rightEdge, top:0, bottom:last};
+  const splits = tmuxDividers(rows);
+  let verticalBounded = false;
   for (const {vertical, at, from, to} of splits) {
     const across = vertical ? origin.row : origin.column;
     if (across < from || across > to) continue;
     if (vertical) {
       if (origin.column <= at) region.right = Math.min(region.right, at - 1);
       else region.left = Math.max(region.left, at + 1);
+      region.top = Math.max(region.top, from);
+      region.bottom = Math.min(region.bottom, to);
+      verticalBounded = true;
     } else {
       if (origin.row <= at) region.bottom = Math.min(region.bottom, at - 1);
       else region.top = Math.max(region.top, at + 1);
     }
   }
-  return region.left <= region.right && region.top <= region.bottom ? region : null;
+  if (!verticalBounded) {
+    for (let y = region.top; y <= Math.min(region.bottom - 1, 2); y++) {
+      if (y < origin.row && /^──.*──$/.test(rows[y].slice(region.left, region.right + 1))) region.top = y + 1;
+    }
+    if (region.bottom === last && origin.row < region.bottom && isStyledStatusRow(t.xterm, region.bottom, rightEdge)) {
+      region.bottom--;
+    }
+    if (origin.row < region.bottom && /^──.*──$/.test(rows[region.bottom].slice(region.left, region.right + 1))) {
+      region.bottom--;
+    }
+  }
+  return region.left <= region.right && region.top <= region.bottom &&
+    origin.row >= region.top && origin.row <= region.bottom ? region : null;
+}
+function sameSelectionRegion(a, b) {
+  if (!a && !b) return true;
+  return Boolean(a && b && a.left === b.left && a.right === b.right && a.top === b.top && a.bottom === b.bottom);
+}
+function capturePaneSnapshot(xterm, region) {
+  const buffer = xterm.buffer.active;
+  const cell = buffer.getNullCell();
+  const left = region ? region.left : 0;
+  const right = region ? region.right : xterm.cols - 1;
+  const top = region ? region.top : 0;
+  const bottom = region ? region.bottom : xterm.rows - 1;
+  const width = Math.max(1, right - left + 1);
+  const height = Math.max(1, bottom - top + 1);
+  const rows = new Array(height);
+  let copyMode = null;
+  for (let i = 0; i < height; i++) {
+    const line = buffer.getLine(buffer.viewportY + top + i);
+    const cells = new Array(width);
+    const widths = new Array(width);
+    for (let c = 0; c < width; c++) {
+      if (line?.getCell(left + c, cell)) {
+        const w = cell.getWidth();
+        widths[c] = w;
+        cells[c] = w === 0 ? '' : (cell.getChars() || ' ');
+      } else {
+        widths[c] = 1;
+        cells[c] = ' ';
+      }
+    }
+    if (widths[0] === 0) {
+      widths[0] = 1;
+      cells[0] = ' ';
+    }
+    let validCols = width;
+    let hasBadge = false;
+    // tmux overlays [pos/total] (optionally prefixed with HH:MM:SS) in mode-style
+    // at the top-right corner of a pane in copy-mode. Read its offset and strip it.
+    if (i === 0 && line?.getCell(right, cell) && !cell.isAttributeDefault() && cells[width - 1] === ']') {
+      const fg = cell.getFgColor(), fgMode = cell.getFgColorMode();
+      const bg = cell.getBgColor(), bgMode = cell.getBgColorMode(), inv = cell.isInverse();
+      let b = width - 1;
+      while (b >= 0 && line.getCell(left + b, cell) &&
+        cell.getFgColor() === fg && cell.getFgColorMode() === fgMode &&
+        cell.getBgColor() === bg && cell.getBgColorMode() === bgMode &&
+        cell.isInverse() === inv) {
+        b--;
+      }
+      const badgeStart = b + 1;
+      const badgeText = cells.slice(badgeStart).join('');
+      const match = badgeText.match(/^(?:\d\d:\d\d:\d\d )?\[(\d+)\/(\d+)\]$/);
+      if (match) {
+        copyMode = {pos:Number(match[1]), total:Number(match[2]), badgeCols:badgeStart};
+        validCols = badgeStart;
+        hasBadge = true;
+        for (let c = badgeStart; c < width; c++) {
+          cells[c] = ' ';
+          widths[c] = 1;
+        }
+      }
+    }
+    rows[i] = {cells, widths, raw:cells.slice(0, validCols).join(''), validCols, hasBadge};
+  }
+  return {rows, copyMode, width, height};
+}
+function computePaneScrollDelta(prev, next, expectedDir) {
+  const H = next.height;
+  if (!prev || prev.height !== H || prev.width !== next.width) return null;
+  const rowsEqual = (a, b) => {
+    const len = Math.min(a.validCols, b.validCols);
+    return a.raw.slice(0, len) === b.raw.slice(0, len);
+  };
+  const overlap = (d, trim = 0) => {
+    const fromY = Math.max(trim, -d + trim);
+    const toY = Math.min(H - 1 - trim, H - 1 - d - trim);
+    if (toY < fromY) return {ok:false, count:0, nonBlank:0};
+    let nonBlank = 0;
+    for (let y = fromY; y <= toY; y++) {
+      const a = prev.rows[y + d], b = next.rows[y];
+      if (!rowsEqual(a, b)) return {ok:false, count:0, nonBlank:0};
+      const len = Math.min(a.validCols, b.validCols);
+      if (/\S/.test(b.raw.slice(0, len))) nonBlank++;
+    }
+    return {ok:true, count:toY - fromY + 1, nonBlank};
+  };
+  if (prev.copyMode?.pos === next.copyMode?.pos && overlap(0).ok) return 0;
+  let hint = null;
+  if (prev.copyMode && next.copyMode) {
+    hint = (next.copyMode.total - next.copyMode.pos) - (prev.copyMode.total - prev.copyMode.pos);
+  } else if (!prev.copyMode && next.copyMode) {
+    hint = -next.copyMode.pos;
+  } else if (prev.copyMode && !next.copyMode) {
+    hint = prev.copyMode.pos;
+  }
+  if (hint !== null) {
+    if (hint === 0 && overlap(0).ok) return 0;
+    if (Math.abs(hint) < H - 1 && overlap(hint).ok) return hint;
+    if (Math.abs(hint) >= H - 1) return hint;
+  }
+  const candidates = [];
+  const primary = expectedDir < 0 ? -1 : 1;
+  for (let step = 1; step <= H - 2; step++) candidates.push(primary * step);
+  for (let step = 1; step <= H - 2; step++) candidates.push(-primary * step);
+  for (const d of candidates) {
+    const res = overlap(d, 0);
+    if (res.ok && (res.nonBlank > 0 || hint === d)) return d;
+  }
+  if (H >= 6) {
+    for (const d of candidates) {
+      const res = overlap(d, 1);
+      if (res.ok && res.count >= 3 && res.nonBlank > 0) return d;
+    }
+  }
+  if (hint !== null) return hint;
+  return overlap(0).ok ? 0 : null;
+}
+function mergeVirtualSnapshot(sel, snap) {
+  for (let i = 0; i < snap.rows.length; i++) {
+    const v = sel.vOffset + i;
+    const nextRow = snap.rows[i];
+    if (nextRow.hasBadge) {
+      const existing = sel.vRows.get(v);
+      if (existing && !existing.hasBadge &&
+          existing.raw.slice(0, nextRow.validCols) === nextRow.raw.slice(0, nextRow.validCols)) {
+        continue;
+      }
+    }
+    sel.vRows.set(v, nextRow);
+  }
+  sel.lastSnap = snap;
+}
+function rowWidthsForSelection(t, sel, row) {
+  const minCol = sel.region ? sel.region.left : 0;
+  const maxCol = sel.region ? sel.region.right : t.xterm.cols - 1;
+  const width = maxCol - minCol + 1;
+  if (sel.alt) {
+    const vrow = sel.vRows.get(row);
+    return vrow ? {cells:vrow.cells, widths:vrow.widths, minCol, width} : null;
+  }
+  const buffer = t.xterm.buffer.active;
+  const line = buffer.getLine(row);
+  if (!line) return null;
+  const cell = buffer.getNullCell();
+  const cells = new Array(width);
+  const widths = new Array(width);
+  for (let c = 0; c < width; c++) {
+    if (line.getCell(minCol + c, cell)) {
+      const w = cell.getWidth();
+      widths[c] = w;
+      cells[c] = w === 0 ? '' : (cell.getChars() || ' ');
+    } else {
+      widths[c] = 1;
+      cells[c] = ' ';
+    }
+  }
+  return {cells, widths, minCol, width};
+}
+function wordBoundsAt(t, sel, row, col) {
+  const info = rowWidthsForSelection(t, sel, row);
+  const minCol = sel.region ? sel.region.left : 0;
+  const maxCol = (sel.region ? sel.region.right : t.xterm.cols - 1) + 1;
+  if (!info || info.width <= 0) {
+    const c = Math.max(minCol, Math.min(maxCol - 1, col));
+    return [c, Math.min(maxCol, c + 1)];
+  }
+  let idx = Math.max(0, Math.min(info.width - 1, col - minCol));
+  if (info.widths[idx] === 0 && idx > 0) idx--;
+  const kind = (ch) => {
+    if (!ch || /^\s+$/.test(ch)) return 0;
+    if (/^[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]+$/.test(ch)) return 2;
+    if (/^[()[\]{}'"`,;:|<>│┃║─━═]+$/.test(ch)) return 3;
+    return 1;
+  };
+  const target = kind(info.cells[idx]);
+  let start = idx;
+  while (start > 0) {
+    let prev = start - 1;
+    if (info.widths[prev] === 0 && prev > 0) prev--;
+    if (kind(info.cells[prev]) !== target) break;
+    start = prev;
+  }
+  let end = idx + (info.widths[idx] === 2 ? 2 : 1);
+  while (end < info.width) {
+    if (kind(info.cells[end]) !== target) break;
+    end += info.widths[end] === 2 ? 2 : 1;
+  }
+  return [minCol + start, Math.min(maxCol, minCol + end)];
+}
+function snapBoundaryColumn(t, sel, row, col, isEnd) {
+  const minCol = sel.region ? sel.region.left : 0;
+  const maxCol = (sel.region ? sel.region.right : t.xterm.cols - 1) + 1;
+  const clamped = Math.max(minCol, Math.min(maxCol, col));
+  if (clamped <= minCol || clamped >= maxCol) return clamped;
+  const info = rowWidthsForSelection(t, sel, row);
+  if (!info) return clamped;
+  const idx = clamped - minCol;
+  if (info.widths[idx] === 0) return isEnd ? Math.min(maxCol, clamped + 1) : Math.max(minCol, clamped - 1);
+  return clamped;
+}
+function resolveSelectionRange(t, sel = t.sel) {
+  if (!sel?.active || !sel.anchor || !sel.focus) return null;
+  const minCol = sel.region ? sel.region.left : 0;
+  const maxCol = (sel.region ? sel.region.right : t.xterm.cols - 1) + 1;
+  if (sel.mode === 'line') {
+    const r1 = Math.min(sel.anchor.row, sel.focus.row);
+    const r2 = Math.max(sel.anchor.row, sel.focus.row);
+    return {start:{row:r1, col:minCol}, end:{row:r2, col:maxCol}};
+  }
+  if (sel.mode === 'word') {
+    const [a0, a1] = sel.anchor.word || wordBoundsAt(t, sel, sel.anchor.row, sel.anchor.col);
+    const [f0, f1] = wordBoundsAt(t, sel, sel.focus.row, sel.focus.col);
+    if (sel.focus.row > sel.anchor.row || (sel.focus.row === sel.anchor.row && f0 >= a0)) {
+      return {start:{row:sel.anchor.row, col:a0}, end:{row:sel.focus.row, col:f1}};
+    }
+    return {start:{row:sel.focus.row, col:f0}, end:{row:sel.anchor.row, col:a1}};
+  }
+  const forward = sel.focus.row > sel.anchor.row ||
+    (sel.focus.row === sel.anchor.row && sel.focus.col >= sel.anchor.col);
+  const rawStart = forward ? sel.anchor : sel.focus;
+  const rawEnd = forward ? sel.focus : sel.anchor;
+  const start = {row:rawStart.row, col:snapBoundaryColumn(t, sel, rawStart.row, rawStart.col, false)};
+  const end = {row:rawEnd.row, col:snapBoundaryColumn(t, sel, rawEnd.row, rawEnd.col, true)};
+  if (start.row === end.row && start.col >= end.col) return null;
+  return {start, end};
+}
+function hasTerminalSelection(t) {
+  return Boolean(t && resolveSelectionRange(t));
+}
+function renderTerminalSelection(t) {
+  const layer = t?.selectionLayer;
+  if (!layer) return;
+  layer.replaceChildren();
+  const range = resolveSelectionRange(t);
+  if (!range) return;
+  const screen = t.outputNode.querySelector('.xterm-screen');
+  const rect = screen?.getBoundingClientRect();
+  if (!rect?.width || !rect.height) return;
+  const sel = t.sel;
+  const cellW = rect.width / t.xterm.cols;
+  const cellH = rect.height / t.xterm.rows;
+  const minCol = sel.region ? sel.region.left : 0;
+  const maxCol = (sel.region ? sel.region.right : t.xterm.cols - 1) + 1;
+  const minSr = sel.region ? sel.region.top : 0;
+  const maxSr = sel.region ? sel.region.bottom : t.xterm.rows - 1;
+  const frag = document.createDocumentFragment();
+  let block = null;
+  const flushBlock = () => {
+    if (!block) return;
+    const box = document.createElement('div');
+    box.style.left = (block.c1 * cellW) + 'px';
+    box.style.top = (block.sr * cellH) + 'px';
+    box.style.width = ((block.c2 - block.c1) * cellW) + 'px';
+    box.style.height = (block.rows * cellH) + 'px';
+    frag.append(box);
+    block = null;
+  };
+  for (let sr = minSr; sr <= maxSr; sr++) {
+    const r = sel.alt ? sel.vOffset + (sr - minSr) : t.xterm.buffer.active.viewportY + sr;
+    if (r < range.start.row || r > range.end.row) {
+      flushBlock();
+      continue;
+    }
+    const c1 = r === range.start.row ? Math.max(minCol, range.start.col) : minCol;
+    const c2 = r === range.end.row ? Math.min(maxCol, range.end.col) : maxCol;
+    if (c2 <= c1) {
+      flushBlock();
+      continue;
+    }
+    if (block && block.c1 === c1 && block.c2 === c2 && block.sr + block.rows === sr) {
+      block.rows++;
+    } else {
+      flushBlock();
+      block = {sr, rows:1, c1, c2};
+    }
+  }
+  flushBlock();
+  layer.append(frag);
+}
+function stopSelectionAutoScroll(sel) {
+  if (!sel) return;
+  clearTimeout(sel.autoTimer);
+  sel.autoTimer = 0;
+  sel.autoDir = 0;
+  sel.autoOver = 0;
+}
+function clearTerminalSelection(t) {
+  const sel = t?.sel;
+  if (!sel) return;
+  stopSelectionAutoScroll(sel);
+  clearTimeout(sel.scrollTimer);
+  clearTimeout(sel.snapshotTimer);
+  sel.snapshotTimer = 0;
+  sel.scrollTimer = 0;
+  sel.scrollInFlight = false;
+  sel.finishScroll = null;
+  sel.copyOrigin = null;
+  sel.queuedScrollTicks = 0;
+  sel.active = false;
+  sel.dragging = false;
+  sel.anchor = null;
+  sel.focus = null;
+  sel.vRows?.clear();
+  sel.lastSnap = null;
+  t.xterm.clearSelection();
+  t.selectionLayer?.replaceChildren();
+  flushDeferredTerminalWrites(t);
 }
 function selectedTerminalText(t) {
-  const {xterm, selectionRegion:region} = t;
-  if (!region) return xterm.getSelection();
-  const position = xterm.getSelectionPosition();
-  if (!position) return '';
-  const {start,end} = position;
-  const buffer = xterm.buffer.active;
-  // xterm.select() spans entire intermediate rows. Slice every row by
-  // terminal cells so copying multiple lines cannot include a neighbor.
+  const range = resolveSelectionRange(t);
+  if (!range) return '';
+  const sel = t.sel;
+  const minCol = sel.region ? sel.region.left : 0;
+  const maxCol = (sel.region ? sel.region.right : t.xterm.cols - 1) + 1;
   const lines = [];
-  const first = Math.max(start.y, buffer.viewportY + region.top);
-  const last = Math.min(end.y, buffer.viewportY + region.bottom);
-  for (let y = first; y <= last; y++) {
-    const left = y === start.y ? Math.max(start.x, region.left) : region.left;
-    const right = y === end.y ? Math.min(end.x, region.right+1) : region.right+1;
-    if (right <= left) continue;
+  if (sel.alt) {
+    for (let v = range.start.row; v <= range.end.row; v++) {
+      const c1 = v === range.start.row ? Math.max(minCol, range.start.col) : minCol;
+      const c2 = v === range.end.row ? Math.min(maxCol, range.end.col) : maxCol;
+      if (c2 <= c1) continue;
+      const vrow = sel.vRows.get(v);
+      if (vrow) lines.push(vrow.cells.slice(c1 - minCol, c2 - minCol).join('').replace(/\u00a0/g, ' ').replace(/ +$/, ''));
+    }
+    return lines.join('\n');
+  }
+  const buffer = t.xterm.buffer.active;
+  for (let y = range.start.row; y <= range.end.row; y++) {
+    const c1 = y === range.start.row ? Math.max(minCol, range.start.col) : minCol;
+    const c2 = y === range.end.row ? Math.min(maxCol, range.end.col) : maxCol;
+    if (c2 <= c1) continue;
     const line = buffer.getLine(y);
-    if (line) lines.push(line.translateToString(true, left, right).replace(/ +$/, ''));
+    if (!line) continue;
+    const joinPrev = !sel.region && y > range.start.row && line.isWrapped && lines.length > 0;
+    const trimRight = Boolean(sel.region) || !(y < range.end.row && buffer.getLine(y + 1)?.isWrapped);
+    let part = line.translateToString(trimRight, c1, c2).replace(/\u00a0/g, ' ');
+    if (trimRight) part = part.replace(/ +$/, '');
+    if (joinPrev) lines[lines.length - 1] += part;
+    else lines.push(part);
   }
   return lines.join('\n');
+}
+function writeTerminalOutput(t, visible) {
+  const sel = t.sel;
+  if (sel?.dragging && !sel.scrollInFlight && performance.now() > sel.allowWritesUntil &&
+      sel.deferredBytes + visible.length <= 2097152) {
+    sel.deferredChunks.push(visible);
+    sel.deferredBytes += visible.length;
+    return;
+  }
+  t.xterm.write(visible, () => onTerminalWriteParsed(t));
+}
+function flushDeferredTerminalWrites(t) {
+  const sel = t?.sel;
+  if (!sel?.deferredChunks.length) return;
+  const merged = sel.deferredChunks.join('');
+  sel.deferredChunks.length = 0;
+  sel.deferredBytes = 0;
+  if (!t.ended) t.xterm.write(merged, () => onTerminalWriteParsed(t));
+}
+function pointerSelectionPoint(t, sel, point) {
+  const screen = t.outputNode.querySelector('.xterm-screen');
+  const rect = screen?.getBoundingClientRect();
+  if (!rect?.width || !rect.height) return null;
+  const cellW = rect.width / t.xterm.cols;
+  const cellH = rect.height / t.xterm.rows;
+  const minCol = sel.region ? sel.region.left : 0;
+  const maxCol = sel.region ? sel.region.right : t.xterm.cols - 1;
+  const minRow = sel.region ? sel.region.top : 0;
+  const maxRow = sel.region ? sel.region.bottom : t.xterm.rows - 1;
+  const paneTop = rect.top + minRow * cellH;
+  const paneBottom = rect.top + (maxRow + 1) * cellH;
+  const paneLeft = rect.left + minCol * cellW;
+  const paneRight = rect.left + (maxCol + 1) * cellW;
+  const rawRow = Math.floor((point.clientY - rect.top) / cellH);
+  const screenRow = Math.max(minRow, Math.min(maxRow, rawRow));
+  let col;
+  if (point.clientY < paneTop) col = minCol;
+  else if (point.clientY > paneBottom) col = maxCol + 1;
+  else if (point.clientX <= paneLeft) col = minCol;
+  else if (point.clientX >= paneRight) col = maxCol + 1;
+  else col = Math.max(minCol, Math.min(maxCol + 1, minCol + Math.round((point.clientX - paneLeft) / cellW)));
+  const cellCol = Math.max(minCol, Math.min(maxCol, minCol + Math.floor((point.clientX - paneLeft) / cellW)));
+  const row = sel.alt ? sel.vOffset + (screenRow - minRow) : t.xterm.buffer.active.viewportY + screenRow;
+  return {row, col, cellCol, screenRow, paneTop, paneBottom, cellH};
+}
+function requestPaneScroll(t, dir, ticks = 1) {
+  const sel = t.sel;
+  if (!sel?.active || t.ended || !dir || ticks <= 0) return false;
+  if (!sel.alt) {
+    const before = t.xterm.buffer.active.viewportY;
+    t.xterm.scrollLines(dir * ticks);
+    if (t.xterm.buffer.active.viewportY === before) return false;
+    if (sel.dragging && sel.lastPointer) {
+      const pt = pointerSelectionPoint(t, sel, sel.lastPointer);
+      if (pt) sel.focus = {row:pt.row, col:sel.mode === 'word' ? pt.cellCol : pt.col};
+    }
+    renderTerminalSelection(t);
+    return true;
+  }
+  if (t.xterm.modes.mouseTrackingMode === 'none') {
+    if (t.session && !sel.warnedAboutMouse) {
+      sel.warnedAboutMouse = true;
+      terminalNotice('当前 tmux 未接收滚轮，开启 mouse 后可跨页划选');
+    }
+    return false;
+  }
+  flushDeferredTerminalWrites(t);
+  const H = sel.region ? (sel.region.bottom - sel.region.top + 1) : t.xterm.rows;
+  const maxBatch = Math.max(1, Math.floor((H - 2) / 5));
+  if (sel.scrollInFlight) {
+    sel.queuedScrollTicks = Math.min(maxBatch * 2, (sel.queuedScrollDir === dir ? sel.queuedScrollTicks : 0) + ticks);
+    sel.queuedScrollDir = dir;
+    return true;
+  }
+  const batch = Math.min(maxBatch, Math.max(1, ticks));
+  if (ticks > batch) {
+    sel.queuedScrollDir = dir;
+    sel.queuedScrollTicks = Math.min(maxBatch * 2, ticks - batch);
+  }
+  const col = (sel.region ? Math.floor((sel.region.left + sel.region.right) / 2) : Math.floor(t.xterm.cols / 2)) + 1;
+  const row = (sel.region ? Math.floor((sel.region.top + sel.region.bottom) / 2) : Math.floor(t.xterm.rows / 2)) + 1;
+  const encoding = t.xterm._core?.coreMouseService?.activeEncoding || 'SGR';
+  let seq = '';
+  if (encoding === 'DEFAULT') {
+    if (col <= 223 && row <= 223) seq = '\x1b[M' + String.fromCharCode(dir < 0 ? 96 : 97, 32 + col, 32 + row);
+  } else {
+    seq = '\x1b[<' + (dir < 0 ? 64 : 65) + ';' + col + ';' + row + 'M';
+  }
+  if (!seq) return false;
+  sel.expectedDir = dir;
+  sel.scrollInFlight = true;
+  sel.allowWritesUntil = performance.now() + 220;
+  clearTimeout(sel.scrollTimer);
+  sel.scrollTimer = setTimeout(() => {
+    sel.scrollInFlight = false;
+    if (sel.finishScroll) sel.finishScroll();
+    else if (sel.dragging && sel.queuedScrollTicks > 0) {
+      const qd = sel.queuedScrollDir, qt = sel.queuedScrollTicks;
+      sel.queuedScrollTicks = 0;
+      requestPaneScroll(t, qd, qt);
+    }
+  }, 240);
+  send({type:'terminal_input', terminal_id:t.id, data:seq.repeat(batch)});
+  return true;
+}
+function updateSelectionAutoScroll(t, point) {
+  const sel = t.sel;
+  if (!sel?.dragging || t.ended || t.id !== state.activeTerminal) return stopSelectionAutoScroll(sel);
+  const pt = pointerSelectionPoint(t, sel, point);
+  if (!pt) return stopSelectionAutoScroll(sel);
+  const lip = Math.min(6, pt.cellH * 0.35);
+  let dir = 0, over = 0;
+  if (point.clientY < pt.paneTop || (sel.movedRow && point.clientY <= pt.paneTop + lip)) {
+    dir = -1;
+    over = Math.max(1, pt.paneTop + lip - point.clientY);
+  } else if (point.clientY > pt.paneBottom || (sel.movedRow && point.clientY >= pt.paneBottom - lip)) {
+    dir = 1;
+    over = Math.max(1, point.clientY - (pt.paneBottom - lip));
+  }
+  if (!dir || (sel.alt && t.xterm.modes.mouseTrackingMode === 'none')) {
+    return stopSelectionAutoScroll(sel);
+  }
+  sel.autoDir = dir;
+  sel.autoOver = over;
+  if (sel.autoTimer) return;
+  const step = () => {
+    sel.autoTimer = 0;
+    if (!sel.dragging || !sel.autoDir || t.ended || t.id !== state.activeTerminal) return;
+    if (sel.alt) {
+      const ticks = sel.autoOver > 56 ? 2 : 1;
+      const delay = sel.autoOver > 36 ? 65 : sel.autoOver > 14 ? 90 : 135;
+      requestPaneScroll(t, sel.autoDir, ticks);
+      sel.autoTimer = setTimeout(step, delay);
+    } else {
+      const lines = sel.autoOver > 42 ? 6 : sel.autoOver > 18 ? 3 : 1;
+      requestPaneScroll(t, sel.autoDir, lines);
+      sel.autoTimer = setTimeout(step, 45);
+    }
+  };
+  sel.autoTimer = setTimeout(step, 45);
+}
+function onTerminalWriteParsed(t) {
+  scheduleTmuxResizeUpdate(t);
+  const sel = t.sel;
+  if (!sel?.active) return;
+  if (!sel.alt) {
+    if (sel.dragging && sel.lastPointer) {
+      const pt = pointerSelectionPoint(t, sel, sel.lastPointer);
+      if (pt) sel.focus = {row:pt.row, col:sel.mode === 'word' ? pt.cellCol : pt.col};
+    }
+    renderTerminalSelection(t);
+    return;
+  }
+  if (t.xterm.buffer.active.type !== 'alternate') {
+    clearTerminalSelection(t);
+    return;
+  }
+  if (sel.dragging && (sel.scrollInFlight || sel.expectedDir)) {
+    // A tmux redraw can span several PTY writes. Sample once the burst settles.
+    clearTimeout(sel.snapshotTimer);
+    sel.snapshotTimer = setTimeout(() => {
+      sel.snapshotTimer = 0;
+      updateScrolledSelection(t, sel);
+    }, 28);
+    return;
+  }
+  updateScrolledSelection(t, sel);
+}
+function updateScrolledSelection(t, sel) {
+  const nextSnap = capturePaneSnapshot(t.xterm, sel.region);
+  const prevSnap = sel.lastSnap;
+  const justEnteredCopyModeAtZero = !prevSnap?.copyMode && nextSnap.copyMode?.pos === 0;
+  const wasScrolling = sel.scrollInFlight;
+  const expectedDir = (wasScrolling || performance.now() <= sel.trackWheelUntil) ? sel.expectedDir : 1;
+  let delta = computePaneScrollDelta(prevSnap, nextSnap, expectedDir);
+  if (nextSnap.copyMode) {
+    const position = nextSnap.copyMode.total - nextSnap.copyMode.pos;
+    sel.copyOrigin ??= position - sel.vOffset - (delta ?? 0);
+    delta = position - sel.copyOrigin - sel.vOffset;
+  } else if (prevSnap?.copyMode && wasScrolling && expectedDir < 0) {
+    // The badge can disappear briefly between packets of an upward redraw.
+    return;
+  } else if (prevSnap?.copyMode && delta !== null) {
+    sel.copyOrigin = null;
+  }
+  if (wasScrolling && !delta && !justEnteredCopyModeAtZero) return;
+  clearTimeout(sel.scrollTimer);
+  sel.scrollTimer = 0;
+  sel.scrollInFlight = false;
+  if (delta === null) {
+    if (!sel.dragging) {
+      clearTerminalSelection(t);
+      return;
+    }
+    mergeVirtualSnapshot(sel, nextSnap);
+  } else {
+    sel.vOffset += delta;
+    mergeVirtualSnapshot(sel, nextSnap);
+  }
+  if (sel.dragging && sel.lastPointer) {
+    const pt = pointerSelectionPoint(t, sel, sel.lastPointer);
+    if (pt) sel.focus = {row:pt.row, col:sel.mode === 'word' ? pt.cellCol : pt.col};
+  }
+  renderTerminalSelection(t);
+  if (sel.finishScroll) {
+    sel.finishScroll();
+  } else if (sel.dragging && justEnteredCopyModeAtZero && sel.expectedDir < 0) {
+    requestPaneScroll(t, -1, 1);
+  } else if (sel.dragging && sel.queuedScrollTicks > 0) {
+    const qd = sel.queuedScrollDir, qt = sel.queuedScrollTicks;
+    sel.queuedScrollTicks = 0;
+    requestPaneScroll(t, qd, qt);
+  }
 }
 async function copySelection(t, automatic = false) {
   const text = selectedTerminalText(t);
@@ -1060,7 +1655,7 @@ async function copySelection(t, automatic = false) {
   if (!copied) copied = copyViaEvent(text, t.xterm.textarea);
   showCopyResult(copied);
   if (copied) {
-    if (!automatic && selectedTerminalText(t) === text) t.xterm.clearSelection();
+    if (!automatic && selectedTerminalText(t) === text) clearTerminalSelection(t);
   } else if (automatic) {
     terminalNotice('浏览器限制了自动复制，请用系统复制快捷键');
   } else {
@@ -1068,100 +1663,291 @@ async function copySelection(t, automatic = false) {
   }
 }
 function bindTerminalClipboard(t) {
-  const {xterm,outputNode} = t;
+  const {xterm, outputNode} = t;
+  const screenEl = outputNode.querySelector('.xterm-screen');
+  if (screenEl) {
+    t.selectionLayer = element('div', 'cwb-selection');
+    t.selectionLayer.setAttribute('aria-hidden', 'true');
+    screenEl.append(t.selectionLayer);
+  }
+  t.sel = {
+    active: false, dragging: false, mode: 'char', alt: false, region: null,
+    cols: xterm.cols, rows: xterm.rows, anchor: null, focus: null,
+    vOffset: 0, vRows: new Map(), lastSnap: null,
+    deferredChunks: [], deferredBytes: 0,
+    scrollInFlight: false, scrollTimer: 0, snapshotTimer: 0, finishScroll: null,
+    copyOrigin: null, allowWritesUntil: 0, trackWheelUntil: 0,
+    expectedDir: 0, queuedScrollDir: 0, queuedScrollTicks: 0,
+    autoDir: 0, autoOver: 0, autoTimer: 0, lastPointer: null, movedRow: false,
+  };
+  xterm.onScroll(() => {
+    if (t.sel?.active && !t.sel.alt) renderTerminalSelection(t);
+  });
+  xterm._core?._bufferService?.buffers?.normal?.lines?.onTrim?.((amount) => {
+    const sel = t.sel;
+    if (!sel?.active || sel.alt || !amount) return;
+    if (sel.anchor) sel.anchor.row -= amount;
+    if (sel.focus) sel.focus.row -= amount;
+    if (sel.anchor && sel.focus && Math.max(sel.anchor.row, sel.focus.row) < 0) clearTerminalSelection(t);
+    else {
+      if (sel.anchor && sel.anchor.row < 0) sel.anchor = {row:0, col:0};
+      if (sel.focus && sel.focus.row < 0) sel.focus = {row:0, col:0};
+      renderTerminalSelection(t);
+    }
+  });
   outputNode.addEventListener('copy', event => {
-    if (!t.selectionRegion || !xterm.hasSelection() || !event.clipboardData) return;
+    if (!hasTerminalSelection(t) || !event.clipboardData) return;
+    const text = selectedTerminalText(t);
+    if (!text) return;
     event.preventDefault();
     event.stopPropagation();
-    event.clipboardData.setData('text/plain', selectedTerminalText(t));
+    event.clipboardData.setData('text/plain', text);
+    showCopyResult(true);
+  }, true);
+  outputNode.addEventListener('paste', () => {
+    if (t.sel?.active && !t.sel.dragging) clearTerminalSelection(t);
   }, true);
   outputNode.addEventListener('keydown', (event) => {
-    if (event.isComposing || event.altKey || !(event.metaKey || event.ctrlKey)) return;
-    if (event.key.toLowerCase() === 'v' && (event.metaKey || !macKeyboard)) {
-      // Leave the browser's paste action intact. xterm handles the paste event,
-      // including bracketed paste, without sending an extra Ctrl+V to the PTY.
-      event.stopPropagation();
-      return;
+    if (event.isComposing) return;
+    const sel = t.sel;
+    if (sel?.dragging && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (['PageUp', 'PageDown', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+        event.preventDefault();
+        event.stopPropagation();
+        sel.movedRow = true;
+        const dir = (event.key === 'PageUp' || event.key === 'ArrowUp') ? -1 : 1;
+        if (sel.alt) {
+          const H = sel.region ? (sel.region.bottom - sel.region.top + 1) : xterm.rows;
+          const ticks = event.key.startsWith('Page') ? Math.max(1, Math.floor((H - 2) / 5)) : 1;
+          requestPaneScroll(t, dir, ticks);
+        } else {
+          const lines = event.key.startsWith('Page') ? Math.max(1, xterm.rows - 2) : 2;
+          requestPaneScroll(t, dir, lines);
+        }
+        return;
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        clearTerminalSelection(t);
+        return;
+      }
     }
-    if (event.key.toLowerCase() !== 'c' || !xterm.hasSelection()) return;
-    event.stopPropagation();
-    event.preventDefault();
-    copySelection(t);
+    if (!event.altKey && (event.metaKey || event.ctrlKey)) {
+      if (event.key.toLowerCase() === 'v' && (event.metaKey || !macKeyboard)) {
+        // Leave the browser's paste action intact. xterm handles the paste event,
+        // including bracketed paste, without sending an extra Ctrl+V to the PTY.
+        event.stopPropagation();
+        return;
+      }
+      if (event.key.toLowerCase() === 'c' && hasTerminalSelection(t)) {
+        event.stopPropagation();
+        event.preventDefault();
+        copySelection(t);
+        return;
+      }
+    }
+    if (sel?.active && !sel.dragging && !['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(event.key)) {
+      clearTerminalSelection(t);
+    }
   }, true);
+  outputNode.addEventListener('wheel', (event) => {
+    const sel = t.sel;
+    if (!sel?.active || sel.dragging || !event.deltaY) return;
+    sel.expectedDir = event.deltaY < 0 ? -1 : 1;
+    sel.trackWheelUntil = performance.now() + 450;
+  }, {capture:true, passive:true});
 
   outputNode.addEventListener('mousedown', (event) => {
     if (!event.isTrusted || event.button !== 0) return;
     const screen = event.target.closest('.xterm-screen');
     if (!screen) return;
+    t.sel?.finishScroll?.();
     const tracking = xterm.modes.mouseTrackingMode !== 'none';
-    const origin = t.session ? cellFromPointer(t, event) : null;
-    const region = t.selectionRegion = origin ? tmuxSelectionRegion(t, origin) : null;
-    const highlight = screen.querySelector('.xterm-selection');
-    screen.classList.toggle('pane-selection', !!region);
-    if (highlight) {
-      const x = n => n * 100 / xterm.cols + '%';
-      const y = n => n * 100 / xterm.rows + '%';
-      highlight.style.clipPath = region ? 'inset(' + [
-        y(region.top),x(xterm.cols-region.right-1),y(xterm.rows-region.bottom-1),x(region.left)
-      ].join(' ') + ')' : '';
-    }
     const passDrag = tracking && (macKeyboard ? event.metaKey : event.ctrlKey);
-    const force = event.shiftKey || (macKeyboard && event.altKey);
     const gesture = new AbortController();
     const opts = {capture:true, signal:gesture.signal};
-    let pending = tracking;
-    // Redrawing a terminal can detach the clicked glyph. Replay on its stable
-    // screen, using xterm's platform-specific modifier only for local selection.
-    function replay(e, select = false) {
+    function replay(type, e, buttons = e.buttons) {
       if (t.id !== state.activeTerminal || !screen.isConnected) return;
-      screen.dispatchEvent(new MouseEvent(e.type, {
-        bubbles:true, cancelable:true, view:window, button:0, buttons:e.buttons,
+      screen.dispatchEvent(new MouseEvent(type, {
+        bubbles:true, cancelable:true, view:window, button:0, buttons,
         detail:e.detail || 1, clientX:e.clientX, clientY:e.clientY,
-        shiftKey:select && !macKeyboard, altKey:select && macKeyboard,
       }));
     }
-    window.addEventListener('blur', () => gesture.abort(), opts);
     if (passDrag) {
       // Consume the modifier locally. tmux binds resize to an unmodified drag.
+      clearTerminalSelection(t);
+      window.addEventListener('blur', () => gesture.abort(), opts);
       const forward = e => {
         if (!e.isTrusted) return;
         if (e.type === 'mouseup') gesture.abort();
         e.preventDefault();
         e.stopPropagation();
-        replay(e);
+        replay(e.type, e);
       };
-      xterm.clearSelection();
       forward(event);
       window.addEventListener('mousemove', forward, opts);
       window.addEventListener('mouseup', forward, opts);
       return;
     }
-    // Single clicks still reach tmux to switch panes. Wheels pass through.
-    function start(select) {
-      if (!pending) return;
-      pending = false;
-      replay(event, select);
-    }
-    if (tracking) {
-      event.preventDefault();
-      event.stopPropagation();
-      xterm.focus();
-      if (force || event.detail > 1) start(true);
-      else {
-        xterm.clearSelection();
-        window.addEventListener('mousemove', (move) => {
-          if (Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY) >= 3) start(true);
-        }, opts);
+
+    event.preventDefault();
+    event.stopPropagation();
+    xterm.focus();
+
+    const origin = cellFromPointer(t, event);
+    if (!origin) return;
+    const alt = xterm.buffer.active.type === 'alternate';
+    const region = alt ? tmuxSelectionRegion(t, origin) : null;
+    const sel = t.sel;
+    const extendExisting = event.shiftKey && event.detail === 1 && sel.active &&
+      sel.alt === alt && sel.cols === xterm.cols && sel.rows === xterm.rows &&
+      sameSelectionRegion(sel.region, region) && Boolean(sel.anchor);
+    const immediate = extendExisting || event.detail > 1 || (macKeyboard && event.altKey);
+    let started = false;
+    let wheelRemainder = 0;
+
+    function beginSelection(currentEvent) {
+      if (started) return;
+      started = true;
+      stopSelectionAutoScroll(sel);
+      sel.lastPointer = {clientX:currentEvent.clientX, clientY:currentEvent.clientY};
+      if (extendExisting) {
+        const prev = resolveSelectionRange(t, sel);
+        const pt = pointerSelectionPoint(t, sel, currentEvent);
+        if (prev && pt) {
+          const afterStart = pt.row > prev.start.row || (pt.row === prev.start.row && pt.col >= prev.start.col);
+          sel.anchor = afterStart ? {...prev.start} : {...prev.end};
+        }
+        sel.dragging = true;
+        sel.mode = 'char';
+        sel.movedRow = true;
+        if (pt) sel.focus = {row:pt.row, col:pt.col};
+        renderTerminalSelection(t);
+        updateSelectionAutoScroll(t, currentEvent);
+        return;
       }
+      clearTerminalSelection(t);
+      sel.active = true;
+      sel.dragging = true;
+      sel.alt = alt;
+      sel.region = region;
+      sel.cols = xterm.cols;
+      sel.rows = xterm.rows;
+      sel.mode = event.detail >= 3 ? 'line' : event.detail === 2 ? 'word' : 'char';
+      sel.warnedAboutMouse = false;
+      sel.vOffset = 0;
+      sel.vRows.clear();
+      sel.lastSnap = null;
+      sel.movedRow = false;
+      if (alt) mergeVirtualSnapshot(sel, capturePaneSnapshot(xterm, region));
+      const startPt = pointerSelectionPoint(t, sel, event);
+      if (!startPt) return;
+      const originScreenRow = startPt.screenRow;
+      if (sel.mode === 'word') {
+        sel.anchor = {row:startPt.row, col:startPt.cellCol, word:wordBoundsAt(t, sel, startPt.row, startPt.cellCol)};
+        sel.focus = {row:startPt.row, col:startPt.cellCol};
+      } else {
+        sel.anchor = {row:startPt.row, col:startPt.col};
+        sel.focus = {row:startPt.row, col:startPt.col};
+      }
+      if (currentEvent !== event) {
+        const curPt = pointerSelectionPoint(t, sel, currentEvent);
+        if (curPt) {
+          if (curPt.screenRow !== originScreenRow || currentEvent.clientY < curPt.paneTop || currentEvent.clientY > curPt.paneBottom) {
+            sel.movedRow = true;
+          }
+          sel.focus = {row:curPt.row, col:sel.mode === 'word' ? curPt.cellCol : curPt.col};
+        }
+      }
+      sel.originScreenRow = originScreenRow;
+      renderTerminalSelection(t);
+      updateSelectionAutoScroll(t, currentEvent);
     }
+
+    function finishGesture(upEvent, copyOnRelease) {
+      gesture.abort();
+      stopSelectionAutoScroll(sel);
+      if (!started) {
+        clearTerminalSelection(t);
+        if (tracking && upEvent) {
+          replay('mousedown', event, 1);
+          replay('mouseup', upEvent, 0);
+        }
+        return;
+      }
+      if (upEvent) {
+        sel.lastPointer = {clientX:upEvent.clientX, clientY:upEvent.clientY};
+        const pt = pointerSelectionPoint(t, sel, upEvent);
+        if (pt) sel.focus = {row:pt.row, col:sel.mode === 'word' ? pt.cellCol : pt.col};
+      }
+      function complete() {
+        sel.finishScroll = null;
+        sel.dragging = false;
+        if (!hasTerminalSelection(t)) {
+          clearTerminalSelection(t);
+          return;
+        }
+        renderTerminalSelection(t);
+        if (copyOnRelease && t.id === state.activeTerminal) void copySelection(t, true);
+        flushDeferredTerminalWrites(t);
+      }
+      sel.queuedScrollTicks = 0;
+      if (copyOnRelease && sel.scrollInFlight) sel.finishScroll = complete;
+      else complete();
+    }
+
+    if (immediate) beginSelection(event);
+
+    window.addEventListener('mousemove', (move) => {
+      if ((move.buttons & 1) === 0) {
+        finishGesture(null, started);
+        return;
+      }
+      if (!started) {
+        if (Math.hypot(move.clientX - event.clientX, move.clientY - event.clientY) < 3) return;
+        beginSelection(move);
+        return;
+      }
+      sel.lastPointer = {clientX:move.clientX, clientY:move.clientY};
+      const pt = pointerSelectionPoint(t, sel, move);
+      if (pt) {
+        if (pt.screenRow !== sel.originScreenRow || move.clientY < pt.paneTop || move.clientY > pt.paneBottom) {
+          sel.movedRow = true;
+        }
+        sel.focus = {row:pt.row, col:sel.mode === 'word' ? pt.cellCol : pt.col};
+        renderTerminalSelection(t);
+      }
+      updateSelectionAutoScroll(t, move);
+    }, opts);
+
+    window.addEventListener('wheel', (wheel) => {
+      if (!wheel.deltaY) return;
+      if (!started) beginSelection(wheel);
+      wheel.preventDefault();
+      wheel.stopPropagation();
+      sel.movedRow = true;
+      sel.lastPointer = {clientX:wheel.clientX, clientY:wheel.clientY};
+      const px = wheel.deltaMode === 1 ? wheel.deltaY * 24 : wheel.deltaMode === 2 ? wheel.deltaY * 320 : wheel.deltaY;
+      if ((px < 0 && wheelRemainder > 0) || (px > 0 && wheelRemainder < 0)) wheelRemainder = 0;
+      wheelRemainder += px;
+      const stepPx = sel.alt ? 45 : 18;
+      const steps = Math.trunc(Math.abs(wheelRemainder) / stepPx);
+      if (steps > 0) {
+        const dir = wheelRemainder < 0 ? -1 : 1;
+        wheelRemainder -= dir * steps * stepPx;
+        requestPaneScroll(t, dir, steps);
+      }
+    }, {capture:true, passive:false, signal:gesture.signal});
+
     window.addEventListener('mouseup', (up) => {
       if (up.button !== 0) return;
-      gesture.abort();
-      if (pending) start(false);
-      else if (up.isTrusted && t.id === state.activeTerminal && xterm.hasSelection()) {
-        copySelection(t, true);
-      }
+      up.preventDefault();
+      up.stopPropagation();
+      finishGesture(up, up.isTrusted);
     }, opts);
+
+    window.addEventListener('blur', () => finishGesture(null, false), opts);
   }, true);
 }
 
@@ -1211,6 +1997,11 @@ function openTerminal(mode, session = '') {
   });
   xterm.onResize(({ cols, rows }) => {
     if (!t.ended) send({ type: 'terminal_resize', terminal_id: id, rows, cols });
+    if (t.sel?.active && t.sel.alt && (t.sel.cols !== cols || t.sel.rows !== rows)) {
+      clearTerminalSelection(t);
+    } else {
+      renderTerminalSelection(t);
+    }
     scheduleTmuxResizeUpdate(t);
   });
   xterm.focus();
@@ -1220,6 +2011,7 @@ new ResizeObserver(() => {
   const terminal = state.terminals.get(state.activeTerminal);
   if (terminal && terminal.outputNode.clientWidth) {
     terminal.fit.fit();
+    renderTerminalSelection(terminal);
     scheduleTmuxResizeUpdate(terminal);
   }
 }).observe(terminalStack);
@@ -1227,6 +2019,7 @@ new ResizeObserver(() => {
 function finishTerminal(t, reason) {
   if (!t || t.ended) return;
   if (t.id === state.activeTerminal) stopTmuxDrag?.();
+  clearTerminalSelection(t);
   clearTimeout(t.openTimer);
   clearTimeout(t.timeout);
   t.ended = true;
@@ -1241,6 +2034,7 @@ function closeTerminal(t, sync = true) {
   if (t.id === state.activeTerminal) stopTmuxDrag?.();
   if (sync && t.session) changeTab('tab_remove', t);
   if (t.saved) return;
+  clearTerminalSelection(t);
   clearTimeout(t.openTimer);
   clearTimeout(t.timeout);
   if (!t.ended) send({ type: 'terminal_close', terminal_id: t.id });
@@ -1254,9 +2048,32 @@ function closeTerminal(t, sync = true) {
 
 let tabVersion = -1;
 let sharedTabs = [];
+let sharedTabOrdering = false;
+let tabOrder = [];
+try {
+  const saved = JSON.parse(preference('terminal-tab-order'));
+  if (Array.isArray(saved)) tabOrder = saved.filter(key => typeof key === 'string');
+} catch {}
+let tabsNeedRender = false;
+let lastActiveTab;
 let resumeTab;
 try { resumeTab = JSON.parse(sessionStorage.getItem('cwb-active-tab')); } catch {}
 const sameTab = (a,b) => a.deviceID === b.deviceID && a.session === b.session;
+const tabKey = t => JSON.stringify(t.session ? [t.deviceID,t.session] : [t.id]);
+sortable($('terminal-tabs'), '.tab-group', null, (items, moved) => {
+  tabOrder = items.map(item => tabKey(item.terminal));
+  preference('terminal-tab-order', JSON.stringify(items.filter(item => item.terminal.session).map(item => tabKey(item.terminal))));
+  const tab = moved.terminal;
+  const index = sharedTabs.findIndex(item => sameTab(tab,item));
+  if (!sharedTabOrdering || index < 0) return;
+  const before = items.slice(items.indexOf(moved) + 1).map(item => item.terminal)
+    .find(t => sharedTabs.some(item => sameTab(t,item)));
+  if (before ? sameTab(before,sharedTabs[index+1] || {}) : index === sharedTabs.length-1) return;
+  send({type:'tab_move',device_id:tab.deviceID,session:tab.session,
+    tab_before:before && {device_id:before.deviceID,session:before.session}});
+}, () => {
+  if (tabsNeedRender) renderTabs();
+});
 function changeTab(type,t) {
   if (t.session) send({type,device_id:t.deviceID,session:t.session});
 }
@@ -1328,6 +2145,14 @@ $('confirm-end').onclick = () => {
 
 function renderTabs() {
   const tabs = $('terminal-tabs');
+  if (tabs.querySelector('.being-moved')) {
+    tabsNeedRender = true;
+    return;
+  }
+  tabsNeedRender = false;
+  const scrollLeft = tabs.scrollLeft;
+  const focused = document.activeElement;
+  const focusedGroup = tabs.contains(focused) ? focused.closest('.tab-group') : null;
   tabs.replaceChildren();
   const active = state.terminals.get(state.activeTerminal);
   updateTmuxResizeHandles();
@@ -1336,14 +2161,21 @@ function renderTabs() {
   $('terminal-info').textContent = active ? (active.ended ? '会话已结束' : active.session ? 'tmux' : 'Shell') : '等待选择会话';
   const local = [...state.terminals.values()];
   const visible = sharedTabs.map(tab=>local.find(t=>sameTab(t,tab)) || tab);
+  const shared = [...visible];
   visible.push(...local.filter(t=>!visible.includes(t)));
+  const rank = new Map(tabOrder.map((key,i) => [key,i]));
+  visible.sort((a,b) => (rank.get(tabKey(a)) ?? Infinity) - (rank.get(tabKey(b)) ?? Infinity));
+  let sharedIndex = 0;
+  let activeGroup;
   if (!visible.length) {
     const label = element('strong','terminal-label','终端');
     label.prepend(icon('terminal'));
     tabs.append(label);
   }
-  for (const t of visible) {
+  for (const item of visible) {
+    const t = sharedTabOrdering && shared.includes(item) ? shared[sharedIndex++] : item;
     const group = element('div', 'tab-group');
+    group.terminal = t;
     group.classList.toggle('active', t.id === state.activeTerminal);
     const title = t.deviceID + ' / ' + (t.session || 'Shell');
     const tab = element('button', 'terminal-tab', title + (t.ended ? ' · 已断开' : ''));
@@ -1353,7 +2185,8 @@ function renderTabs() {
       event.preventDefault();
       closeTerminal(t);
     };
-    tab.title = title + ' · 中键关闭' + (t.saved ? ' · 点击接入' : '');
+    tab.title = title + ' · 拖动排序 · 中键关闭' + (t.saved ? ' · 点击接入' : '');
+    tab.setAttribute('aria-keyshortcuts', 'Alt+ArrowLeft Alt+ArrowRight');
     const close = element('button', 'close-tab', '×');
     close.replaceChildren(icon('close'));
     close.title = t.session ? '在所有设备关闭此标签，保留 tmux 工作区' : '关闭临时 Shell';
@@ -1361,8 +2194,16 @@ function renderTabs() {
     close.onclick = () => closeTerminal(t);
     group.append(tab, close);
     tabs.append(group);
-    if (t.id === state.activeTerminal) tabs.scrollLeft = Math.max(0, group.offsetLeft + group.offsetWidth - tabs.clientWidth);
+    if (focusedGroup && tabKey(focusedGroup.terminal) === tabKey(t)) {
+      (focused.matches('.close-tab') ? close : tab).focus({preventScroll:true});
+    }
+    if (t.id === state.activeTerminal) activeGroup = group;
   }
+  tabs.scrollLeft = scrollLeft;
+  if (activeGroup && state.activeTerminal !== lastActiveTab) {
+    activeGroup.scrollIntoView({block:'nearest',inline:'nearest'});
+  }
+  lastActiveTab = state.activeTerminal;
 }
 
 function handleBinary(data) {
@@ -1378,7 +2219,7 @@ function handleBinary(data) {
   clearTimeout(t.timeout);
   if (bytes[0] === 1) {
     const visible = stripOsc52(t, payload);
-    if (visible) t.xterm.write(visible, () => scheduleTmuxResizeUpdate(t));
+    if (visible) writeTerminalOutput(t, visible);
   }
   if (bytes[0] === 2) finishTerminal(t, '连接结束 ' + new TextDecoder().decode(payload));
 }
@@ -1404,6 +2245,7 @@ function handleMessage(message) {
     renderDevices();
     renderDevice();
     tabVersion = -1;
+    sharedTabOrdering = message.payload.tab_reordering === true;
     syncTabs(message.payload.tabs || {version:0});
     tryResume();
     current()?.item?.scrollIntoView({block:'nearest',inline:'nearest'});

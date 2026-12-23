@@ -10,7 +10,7 @@ const {createInterface} = require('node:readline');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require('playwright');
 
-test('tmux grips follow cell coordinates and resize the selected split', {timeout:30000}, async test => {
+test('tmux pane resizing, cross-page copying and shared tab order', {timeout:30000}, async test => {
   const dir = mkdtempSync('/tmp/workbench-ui-');
   const token = randomBytes(32).toString('hex');
   const env = {...process.env, HOME:dir, PATH:dir+':'+process.env.PATH, TMUX:'', TMUX_PANE:'',
@@ -130,5 +130,41 @@ test('tmux grips follow cell coordinates and resize the selected split', {timeou
   await page.locator('.xterm-rows').getByText('表格',{exact:false}).first().waitFor();
   await delay(100);
   await check([]);
+
+  // A redraw split across PTY messages used to duplicate rows in the clipboard.
+  tmux('new-session','-d','-s','history','seq -f "line-%04g" 1 800; exec sleep 60');
+  await page.click('#refresh-sessions');
+  await page.click('[data-session=history] .session-open');
+  await page.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('line-0800'));
+  const screen = await page.locator('.xterm-screen').boundingBox();
+  const cellHeight = (await page.locator('.xterm-rows > div').first().boundingBox()).height;
+  await page.mouse.move(screen.x+100,screen.y+20.5*cellHeight);
+  await page.mouse.down();
+  await page.mouse.move(screen.x+1,screen.y+10.5*cellHeight,{steps:8});
+  await page.mouse.wheel(0,-565);
+  await page.waitForFunction(() => state.terminals.get(state.activeTerminal).sel.vOffset < -40);
+  await page.mouse.up();
+  await page.waitForFunction(() => window.lastCopy?.startsWith('line-'));
+  const lines = (await page.evaluate(() => window.lastCopy)).trim().split('\n');
+  assert.ok(lines.length > 40);
+  const firstNumber = Number(lines[0].slice(5));
+  assert.deepEqual(lines, lines.map((_,i) => 'line-'+String(firstNumber+i).padStart(4,'0')));
+
+  const other = await browser.newPage();
+  await other.goto('http://'+addr);
+  await other.fill('#token',token);
+  await other.click('#login-form button[type=submit]');
+  await other.locator('.terminal-tab').nth(1).waitFor();
+  const tabs = page.locator('.terminal-tab');
+  const source = await tabs.nth(1).boundingBox();
+  const target = await tabs.first().boundingBox();
+  await page.mouse.move(source.x+source.width/2,source.y+source.height/2);
+  await page.mouse.down();
+  await page.mouse.move(target.x+4,target.y+target.height/2,{steps:8});
+  await page.mouse.up();
+  await other.waitForFunction(() => document.querySelector('.terminal-tab')?.textContent === 'test / history');
+  await tabs.nth(1).click({button:'middle'});
+  await other.waitForFunction(() => document.querySelectorAll('.terminal-tab').length === 1);
+  tmux('has-session','-t','=test');
   assert.deepEqual(errors,[]);
 });
