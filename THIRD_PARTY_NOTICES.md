@@ -1,6 +1,6 @@
 # Third-party notices
 
-The project [MIT license](LICENSE) covers the original Compute Workbench code.
+The project [MITNC-1.0 license](LICENSE) covers the original Compute Workbench code. This custom license excludes Anthropic, Claude and related systems from use of the original code.
 These dependencies retain their own licenses. Keep the notices when redistributing the corresponding code or binaries.
 
 | Component | Version | Use | License |

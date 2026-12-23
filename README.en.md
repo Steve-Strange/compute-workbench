@@ -5,7 +5,7 @@
 <p align="center"><strong>One browser for tmux sessions, GPU metrics and file transfers across Linux hosts</strong></p>
 <p align="center">
   <a href="https://github.com/Steve-Strange/compute-workbench/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/Steve-Strange/compute-workbench/actions/workflows/ci.yml/badge.svg?branch=main"></a>
-  <a href="LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-148572"></a>
+  <a href="LICENSE"><img alt="License MITNC-1.0" src="https://img.shields.io/badge/license-MITNC--1.0-148572"></a>
   <img alt="Go 1.21.13+" src="https://img.shields.io/badge/Go-1.21.13%2B-007d9c">
   <img alt="Linux" src="https://img.shields.io/badge/platform-Linux-34435a">
 </p>
@@ -104,4 +104,4 @@ On Linux with tmux, Node.js and Playwright (including Chromium), run `go build -
 
 ## License
 
-[MIT](LICENSE) for original code. Keep the copyright and permission notice when redistributing. See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies.
+[MITNC-1.0](LICENSE) for original code. It permits broad reuse, modification, distribution and commercial use, while excluding Anthropic, Claude and related systems. Redistributions must retain the license notice and exclusion terms. MITNC-1.0 is a custom license and may not be recognized as a standard open-source license by every platform. Bundled dependencies retain their own licenses as listed in [third-party notices](THIRD_PARTY_NOTICES.md).
