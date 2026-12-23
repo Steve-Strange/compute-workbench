@@ -6,7 +6,7 @@
   <title>Compute Workbench</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/vendor/xterm.css">
-  <link rel="stylesheet" href="/style.css?v=20261224.1">
+  <link rel="stylesheet" href="/style.css?v=20261224.2">
 </head>
 <body>
   <div id="login" class="overlay hidden">
@@ -105,6 +105,10 @@
                 <span id="terminal-info"></span>
                 <span id="terminal-hint"></span>
                 <span id="last-update" title="上次采样时间"></span>
+                <div id="touch-pages" class="hidden" role="group" aria-label="终端翻页">
+                  <button type="button" id="page-up"><i data-icon="up"></i>上页</button>
+                  <button type="button" id="page-down"><i data-icon="up"></i>下页</button>
+                </div>
               </div>
             </section>
           </div>
@@ -172,6 +176,6 @@
   </dialog>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
-  <script src="/app.js?v=20261224.1"></script>
+  <script src="/app.js?v=20261224.2"></script>
 </body>
 </html>

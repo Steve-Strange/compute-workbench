@@ -10,7 +10,7 @@ const {createInterface} = require('node:readline');
 const {setTimeout: delay} = require('node:timers/promises');
 const {chromium} = require('playwright');
 
-test('tmux pane resizing, cross-page copying and shared tab order', {timeout:30000}, async test => {
+test('tmux pane resizing, cross-page copying, shared tab order and touch scrolling', {timeout:30000}, async test => {
   const dir = mkdtempSync('/tmp/workbench-ui-');
   const token = randomBytes(32).toString('hex');
   const env = {...process.env, HOME:dir, PATH:dir+':'+process.env.PATH, TMUX:'', TMUX_PANE:'',
@@ -166,5 +166,48 @@ test('tmux pane resizing, cross-page copying and shared tab order', {timeout:300
   await tabs.nth(1).click({button:'middle'});
   await other.waitForFunction(() => document.querySelectorAll('.terminal-tab').length === 1);
   tmux('has-session','-t','=test');
+  assert.equal(await page.locator('#touch-pages').isVisible(),false);
+
+  tmux('new-session','-d','-s','mobile','seq -f "row-%04g" 1 800; exec sleep 60');
+  const phone = await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:393,height:852}});
+  phone.setDefaultTimeout(5000);
+  phone.on('pageerror', e => errors.push(e.message));
+  await phone.goto('http://'+addr);
+  await phone.fill('#token',token);
+  await phone.tap('#login-form button[type=submit]');
+  await phone.tap('[data-session=mobile] .session-open');
+  const waitForBottom = () => phone.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('row-0800'));
+  await waitForBottom();
+  const firstVisible = await phone.locator('.xterm-rows').evaluate(rows => Number(rows.textContent.match(/row-(\d+)/)[1]));
+  const display = await phone.locator('.xterm-screen').boundingBox();
+  const cdp = await phone.context().newCDPSession(phone);
+  // Native touch events exercise browser zoom and the original touch target across redraws.
+  async function swipe(travel, spread) {
+    for (let i = 0; i <= 20; i++) {
+      const touchPoints = [-1,1].map((side,id) => ({
+        id,
+        x:display.x + display.width/2 + side * (36 + spread*i/20),
+        y:display.y + display.height/2 + travel*i/20,
+      }));
+      await cdp.send('Input.dispatchTouchEvent',{type:i ? 'touchMove' : 'touchStart',touchPoints});
+    }
+    await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  }
+  const waitForHistory = () => phone.waitForFunction(first => {
+    const rows = document.querySelector('.xterm-rows')?.textContent;
+    return Number(rows?.match(/row-(\d+)/)?.[1]) <= first - 10;
+  }, firstVisible);
+  await swipe(120,10);
+  await waitForHistory();
+  assert.equal(await phone.evaluate(() => visualViewport.scale),1);
+  await swipe(-140,0);
+  await waitForBottom();
+  await phone.tap('#page-up');
+  await waitForHistory();
+  await phone.tap('#page-down');
+  await waitForBottom();
+  await swipe(0,75);
+  await phone.waitForFunction(() => visualViewport.scale > 1.05);
+  assert.equal(tmux('display-message','-p','-t','mobile:','#{pane_in_mode}'),'0');
   assert.deepEqual(errors,[]);
 });

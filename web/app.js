@@ -167,7 +167,7 @@ function sendTmuxResize(t, direction, cells) {
 // A terminal column is a cell, not a Unicode character or a DOM text offset.
 // Read xterm's parsed buffer so wide glyphs, combining marks and repaints
 // cannot move a border. Normalize light, heavy and double tmux borders.
-function tmuxBorderRows(xterm) {
+function tmuxBorderRows(xterm, includePlainRules = false) {
   const buffer = xterm.buffer.active;
   const cell = buffer.getNullCell();
   const rows = [];
@@ -185,7 +185,7 @@ function tmuxBorderRows(xterm) {
         .replace(/[┭-┳╤-╦]/g,'┬').replace(/[┵-┻╧-╩]/g,'┴').replace(/[┽-╋╪-╬]/g,'┼');
       // A plain rule printed by an application has no junctions or styling.
       // Keep unstyled rules if they bound tmux's dotted filler instead.
-      if (/^─+$/.test(row) && cell.isAttributeDefault() &&
+      if (!includePlainRules && /^─+$/.test(row) && cell.isAttributeDefault() &&
           buffer.getLine(buffer.viewportY+y+1)?.getCell(0, cell)?.getCode() !== 0xb7) row = '';
     }
     rows.push(row.padEnd(xterm.cols));
@@ -1049,9 +1049,9 @@ function cellFromPointer(t, event) {
     row: Math.max(0, Math.min(t.xterm.rows - 1, Math.floor((event.clientY - rect.top) / (rect.height / t.xterm.rows)))),
   };
 }
-function tmuxSelectionRegion(t, origin) {
+function tmuxSelectionRegion(t, origin, includePlainRules = false) {
   if (!t.session || t.xterm.buffer.active.type !== 'alternate') return null;
-  const rows = tmuxBorderRows(t.xterm);
+  const rows = tmuxBorderRows(t.xterm, includePlainRules);
   if (!rows.length) return null;
   const edge = rows.findIndex((row, y) => /^[─┴┼]+[┘┛╝]?·*$/.test(row) && /^·+$/.test(rows[y + 1]));
   const last = edge < 0 ? rows.length - 1 : edge - 1;
@@ -1662,6 +1662,105 @@ async function copySelection(t, automatic = false) {
     showManualCopy(text);
   }
 }
+// Reuse xterm's wheel encoding for tmux and mouse-aware terminal applications.
+// With mouse tracking off, only scroll local history. A wheel event in an
+// alternate buffer could otherwise send arrow keys to the running program.
+function scrollTouchTerminal(t, screen, point, steps) {
+  if (t.xterm.modes.mouseTrackingMode === 'none') {
+    if (t.xterm.buffer.active.type === 'normal') t.xterm.scrollLines(steps);
+    else terminalNotice(t.session ? '请先在 tmux 中执行 tmux set -g mouse on' : '当前程序未启用滚轮');
+    return;
+  }
+  for (let i = 0; i < Math.abs(steps); i++) {
+    screen.dispatchEvent(new WheelEvent('wheel', {
+      bubbles:true, cancelable:true, clientX:point.x, clientY:point.y,
+      deltaY:Math.sign(steps), deltaMode:WheelEvent.DOM_DELTA_LINE,
+    }));
+  }
+}
+
+function pageTerminal(direction) {
+  const t = state.terminals.get(state.activeTerminal);
+  if (!t || t.ended) return;
+  const screen = t.outputNode.querySelector('.xterm-screen');
+  const rect = screen.getBoundingClientRect();
+  const {cols, rows, buffer, modes} = t.xterm;
+  const {cursorX, cursorY} = buffer.active;
+  // A plain horizontal rule may be a split. Prefer a shorter page over skipping text.
+  const pane = tmuxSelectionRegion(t, {column:cursorX, row:cursorY}, true);
+  const height = pane ? pane.bottom - pane.top + 1 : rows;
+  const point = {
+    x:rect.left + (Math.min(cursorX, cols - 1) + 0.5) * rect.width / cols,
+    y:rect.top + (cursorY + 0.5) * rect.height / rows,
+  };
+  // Leave some overlap between pages. Default tmux bindings move five lines per tick.
+  const linesPerStep = modes.mouseTrackingMode === 'none' ? 1 : 5;
+  const steps = Math.max(1, Math.floor((height - 2) / linesPerStep));
+  scrollTouchTerminal(t, screen, point, direction * steps);
+}
+$('page-up').onclick = () => pageTerminal(-1);
+$('page-down').onclick = () => pageTerminal(1);
+
+function bindTerminalTouch(t) {
+  const {outputNode, xterm} = t;
+  const screen = outputNode.querySelector('.xterm-screen');
+  let gesture;
+  function center([a, b]) {
+    return {
+      x:(a.clientX + b.clientX) / 2,
+      y:(a.clientY + b.clientY) / 2,
+      distance:Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY),
+    };
+  }
+  outputNode.addEventListener('touchstart', event => {
+    gesture = null;
+    if (event.touches.length !== 2 || t.ended || t.id !== state.activeTerminal || stopTmuxDrag) return;
+    const touches = Array.from(event.touches);
+    if (!touches.every(touch => outputNode.contains(touch.target))) return;
+    const start = center(touches);
+    const height = screen.getBoundingClientRect().height / xterm.rows;
+    if (!height) return;
+    const step = xterm.modes.mouseTrackingMode === 'none' ? height : Math.max(30, 2 * height);
+    gesture = {start, lastY:start.y, step, scrolling:false, native:false, remainder:0};
+    event.stopPropagation();
+  }, {capture:true, passive:true});
+
+  outputNode.addEventListener('touchmove', event => {
+    if (!gesture || t.ended || t.id !== state.activeTerminal) return;
+    // xterm's native touch handler follows just one finger, even during a pinch.
+    event.stopPropagation();
+    if (event.touches.length !== 2 || !event.cancelable || gesture.native) return;
+    const point = center(event.touches);
+    const {start, step} = gesture;
+    const delta = gesture.lastY - point.y;
+    if (!gesture.scrolling) {
+      // Decide on the first move. After that Chrome may hand the gesture to the browser.
+      const spread = Math.abs(point.distance - start.distance);
+      if (Math.abs(delta) <= Math.max(spread, Math.abs(point.x - start.x))) {
+        gesture.native = true;
+        return;
+      }
+      gesture.scrolling = true;
+      gesture.remainder = Math.sign(delta) * Math.max(0, step - 12);
+    }
+    event.preventDefault();
+    gesture.lastY = point.y;
+    if (delta * gesture.remainder < 0) gesture.remainder = 0;
+    gesture.remainder += delta;
+    const steps = Math.trunc(gesture.remainder / step);
+    if (!steps) return;
+    gesture.remainder -= steps * step;
+    // Keep scrolling the starting pane even after crossing a split.
+    scrollTouchTerminal(t, screen, start, steps);
+  }, {capture:true, passive:false});
+
+  const finish = event => {
+    if (!event.touches.length || event.type === 'touchcancel') gesture = null;
+  };
+  outputNode.addEventListener('touchend', finish, true);
+  outputNode.addEventListener('touchcancel', finish, true);
+}
+
 function bindTerminalClipboard(t) {
   const {xterm, outputNode} = t;
   const screenEl = outputNode.querySelector('.xterm-screen');
@@ -1979,6 +2078,7 @@ function openTerminal(mode, session = '') {
   state.terminals.set(id, t);
   showTerminal(t);
   xterm.open(output);
+  bindTerminalTouch(t);
   bindTerminalClipboard(t);
   t.openTimer = setTimeout(() => {
     if (!t.ended && state.activeTerminal === t.id) terminalNotice('正在连接 ' + deviceID + '…');
@@ -2156,6 +2256,7 @@ function renderTabs() {
   tabs.replaceChildren();
   const active = state.terminals.get(state.activeTerminal);
   updateTmuxResizeHandles();
+  $('touch-pages').classList.toggle('hidden', !active || active.ended);
   $('terminal-hint').textContent = !active ? '' : active.ended ? '请重新选择工作区或打开新终端'
     : active.session ? '关闭标签保留会话' : '临时终端，断开后结束';
   $('terminal-info').textContent = active ? (active.ended ? '会话已结束' : active.session ? 'tmux' : 'Shell') : '等待选择会话';
