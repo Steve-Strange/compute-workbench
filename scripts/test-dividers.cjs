@@ -175,11 +175,20 @@ test('tmux pane resizing, cross-page copying, shared tab order and touch scrolli
   await phone.goto('http://'+addr);
   await phone.fill('#token',token);
   await phone.tap('#login-form button[type=submit]');
+  await phone.locator('#toggle-metrics').waitFor();
+  assert.equal(await phone.locator('#metrics').isVisible(),false);
+  await phone.tap('#toggle-metrics');
+  await phone.locator('#metrics').waitFor();
+  await phone.reload();
+  await phone.locator('#metrics').waitFor();
+  await phone.tap('#toggle-metrics');
   await phone.tap('[data-session=mobile] .session-open');
   const waitForBottom = () => phone.waitForFunction(() => document.querySelector('.xterm-rows')?.textContent.includes('row-0800'));
   await waitForBottom();
   const firstVisible = await phone.locator('.xterm-rows').evaluate(rows => Number(rows.textContent.match(/row-(\d+)/)[1]));
   const display = await phone.locator('.xterm-screen').boundingBox();
+  const footer = await phone.locator('.terminal-footer').boundingBox();
+  assert.ok(display.height > 590 && display.y+display.height <= footer.y);
   const cdp = await phone.context().newCDPSession(phone);
   // Native touch events exercise browser zoom and the original touch target across redraws.
   async function swipe(travel, spread) {
@@ -195,7 +204,7 @@ test('tmux pane resizing, cross-page copying, shared tab order and touch scrolli
   }
   const waitForHistory = () => phone.waitForFunction(first => {
     const rows = document.querySelector('.xterm-rows')?.textContent;
-    return Number(rows?.match(/row-(\d+)/)?.[1]) <= first - 10;
+    return Number(rows?.match(/row-(\d+)/)?.[1]) <= first - 20;
   }, firstVisible);
   await swipe(120,10);
   await waitForHistory();

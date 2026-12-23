@@ -6,7 +6,7 @@
   <title>Compute Workbench</title>
   <link rel="icon" href="/mark.svg">
   <link rel="stylesheet" href="/vendor/xterm.css">
-  <link rel="stylesheet" href="/style.css?v=20261224.2">
+  <link rel="stylesheet" href="/style.css?v=20261224.3">
 </head>
 <body>
   <div id="login" class="overlay hidden">
@@ -64,7 +64,7 @@
               <div id="device-subtitle"></div>
             </div>
             <div class="device-actions">
-              <button id="toggle-metrics" aria-controls="metrics" aria-label="收起指标" title="收起指标"><i data-icon="collapse"></i></button>
+              <button id="toggle-metrics" aria-controls="metrics" aria-label="收起指标" title="收起指标"><i data-icon="collapse"></i><span>概览</span></button>
               <button id="open-shell" title="新开临时 Shell，断开后结束"><i data-icon="terminal"></i>打开终端</button>
               <button id="new-tmux" class="primary" title="新建可随时接回的工作区"><i data-icon="plus"></i>新建 tmux</button>
             </div>
@@ -74,7 +74,7 @@
             <aside class="sessions-panel panel">
               <div class="session-header panel-header">
                 <i data-icon="layers"></i><strong><span>tmux </span>工作区</strong><span id="session-count" class="count"></span>
-                <button id="add-session" class="icon-button" aria-label="新建工作区" title="新建工作区"><i data-icon="plus"></i></button>
+                <button id="add-session" class="icon-button" aria-label="新建工作区" title="新建工作区"><i data-icon="plus"></i><span>tmux</span></button>
                 <button id="refresh-sessions" class="icon-button" aria-label="刷新工作区" title="刷新工作区"><i data-icon="refresh"></i></button>
               </div>
               <div id="session-list" class="session-list"></div>
@@ -176,6 +176,6 @@
   </dialog>
   <script src="/vendor/xterm.js"></script>
   <script src="/vendor/addon-fit.js"></script>
-  <script src="/app.js?v=20261224.2"></script>
+  <script src="/app.js?v=20261224.3"></script>
 </body>
 </html>

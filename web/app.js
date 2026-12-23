@@ -9,6 +9,7 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const deviceList = $('device-list');
+const phoneLayout = matchMedia('(max-width:680px), (pointer:coarse) and (max-height:500px)');
 const terminalStack = $('terminal-stack');
 const current = () => state.devices.get(state.selectedDevice);
 const available = (device) => state.connected && device?.online;
@@ -460,7 +461,7 @@ function sortable(list, selector, breakpoint, save, onDragEnd) {
     if (!item || item.parentNode !== list || event.target.closest(controls) || event.button || !event.isPrimary) return;
     // Keep a finger swipe on the rest of the card free for scrolling.
     if (event.pointerType !== 'mouse' && !event.target.closest('.grip')) return;
-    const horizontal = breakpoint === null || matchMedia('(max-width:'+breakpoint+'px)').matches;
+    const horizontal = breakpoint === null || phoneLayout.matches || matchMedia('(max-width:'+breakpoint+'px)').matches;
     const {pointerId,clientX,clientY} = event;
     const rect = item.getBoundingClientRect();
     const cancel = new AbortController();
@@ -597,16 +598,39 @@ new ResizeObserver(fitSessions).observe($('workspace'));
 
 function setMetrics(visible) {
   $('metrics').classList.toggle('hidden', !visible);
+  $('device-detail').classList.toggle('compact', phoneLayout.matches && !visible);
   const button = $('toggle-metrics');
   button.setAttribute('aria-expanded', visible);
-  button.title = visible ? '收起指标' : '展开指标';
+  button.title = (visible ? '收起' : '展开') + (phoneLayout.matches ? '设备概览' : '指标');
   button.setAttribute('aria-label', button.title);
 }
-setMetrics(preference('metrics') !== 'hidden');
+function applyOverviewLayout() {
+  const button = $('toggle-metrics');
+  if (phoneLayout.matches) deviceList.after(button);
+  else $('open-shell').before(button);
+  setMetrics(phoneLayout.matches ? preference('metrics-mobile') === 'visible' : preference('metrics') !== 'hidden');
+}
+applyOverviewLayout();
+phoneLayout.addEventListener('change', applyOverviewLayout);
+// The active chips can move off screen when a phone rotates or the overview opens.
+const mobileLists = new ResizeObserver(entries => {
+  if (!phoneLayout.matches) return;
+  for (const {target} of entries) {
+    const active = target.querySelector('.active');
+    if (!active || !target.clientWidth) continue;
+    const item = active.getBoundingClientRect();
+    const bar = target.getBoundingClientRect();
+    if (item.left < bar.left) target.scrollLeft += item.left - bar.left;
+    else if (item.right > bar.right) target.scrollLeft += item.right - bar.right;
+  }
+});
+mobileLists.observe(deviceList);
+mobileLists.observe($('session-list'));
+mobileLists.observe($('terminal-tabs'));
 $('toggle-metrics').onclick = () => {
   const visible = $('metrics').classList.contains('hidden');
   setMetrics(visible);
-  preference('metrics', visible ? 'visible' : 'hidden');
+  preference(phoneLayout.matches ? 'metrics-mobile' : 'metrics', visible ? 'visible' : 'hidden');
   focusTerminal();
 };
 
@@ -616,7 +640,7 @@ function selectDevice(deviceID) {
   $('process-filter').value = '';
   showTerminal(tab, false);
   $('session-list').scrollTop = 0;
-  $('session-list').scrollLeft = 0;
+  if (!tab || !phoneLayout.matches) $('session-list').scrollLeft = 0;
   $('monitor').scrollTop = 0;
   refreshSessions();
 }
@@ -885,6 +909,7 @@ function showTerminal(terminal, reveal = true) {
   renderDevices();
   renderDevice();
   current()?.item?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  if (phoneLayout.matches) $('session-list').querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
 }
 
 function expandTerminal(expanded) {
@@ -1720,7 +1745,7 @@ function bindTerminalTouch(t) {
     const start = center(touches);
     const height = screen.getBoundingClientRect().height / xterm.rows;
     if (!height) return;
-    const step = xterm.modes.mouseTrackingMode === 'none' ? height : Math.max(30, 2 * height);
+    const step = xterm.modes.mouseTrackingMode === 'none' ? 0.6 * height : Math.max(18, 1.2 * height);
     gesture = {start, lastY:start.y, step, scrolling:false, native:false, remainder:0};
     event.stopPropagation();
   }, {capture:true, passive:true});
@@ -1741,7 +1766,7 @@ function bindTerminalTouch(t) {
         return;
       }
       gesture.scrolling = true;
-      gesture.remainder = Math.sign(delta) * Math.max(0, step - 12);
+      gesture.remainder = Math.sign(delta) * Math.max(0, step - 8);
     }
     event.preventDefault();
     gesture.lastY = point.y;

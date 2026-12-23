@@ -332,7 +332,7 @@ label { display:block; font-size:13px; font-weight:550; margin:24px 0 9px; }
   .device-name::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; background:var(--dot); margin:0 6px 2px 0; }
   .offline .device-name::before { background:var(--faint); }
 }
-@media(max-width:810px) {
+@media(max-width:810px), (pointer:coarse) and (max-height:500px) {
   :root { --gap:12px; --head:54px; }
   .layout { display:flex; flex-direction:column; }
   .sidebar { container-type:normal; flex:none; padding:0 12px; border-bottom:1px solid var(--line); border-right:none; }
@@ -352,7 +352,7 @@ label { display:block; font-size:13px; font-weight:550; margin:24px 0 9px; }
   #login-form { padding:28px; }
   .small-brand { display:flex; align-items:center; font-weight:600; margin-bottom:36px; }
 }
-@media(max-width:680px) {
+@media(max-width:680px), (pointer:coarse) and (max-height:500px) {
   .topbar .brand { font-size:0; padding:0 0 0 12px; gap:0; }
   .top-tools { padding:0 10px 0 14px; }
   nav { gap:17px; }
@@ -375,7 +375,9 @@ label { display:block; font-size:13px; font-weight:550; margin:24px 0 9px; }
   .terminal-empty p { font-size:12px; }
   .shortcut { margin-top:12px; }
   .shortcut kbd { display:none; }
-  .terminal-output { padding:8px 4px; }
+  /* FitAddon measures the output node's entire box. Keep padding outside that box. */
+  .terminal-view { padding:4px; }
+  .terminal-output { padding:0; }
   .services { flex:none; margin:0; border:0; padding:4px; }
   .services[open] { display:flex; flex-wrap:wrap; }
   .services[open] .session-item { margin-left:6px; }
@@ -420,6 +422,7 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 .device-item.drop-before { box-shadow:inset 0 2px var(--accent); }
 .device-item.drop-after { box-shadow:inset 0 -2px var(--accent); }
 #toggle-metrics { width:34px; padding:0; color:var(--sub); }
+#toggle-metrics span,#add-session span { display:none; }
 #toggle-metrics[aria-expanded=false] svg { transform:rotate(180deg); }
 .device-header .device-actions button { height:34px; }
 .sessions-panel { container-type:inline-size; }
@@ -472,23 +475,42 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
   #font-size-control { border:0; }
   .terminal-tabs { flex-shrink:1; }
 }
-@media(max-width:810px) {
+@media(max-width:810px), (pointer:coarse) and (max-height:500px) {
   #resize-devices { display:none; }
   .device-item { padding-left:6px; }
   .device-item.drop-before { box-shadow:inset 2px 0 var(--accent); }
   .device-item.drop-after { box-shadow:inset -2px 0 var(--accent); }
 }
-@media(max-width:680px) {
+@media(max-width:680px), (pointer:coarse) and (max-height:500px) {
   #resize-sessions { display:none; }
-  :root { --head:48px; --gap:9px; }
+  :root { --head:40px; --gap:6px; }
+  .sidebar { flex-direction:row; align-items:center; gap:6px; padding-inline:7px; }
+  .device-list { min-width:0; padding:4px 0; gap:5px; }
+  .device-item { height:32px; gap:6px; padding-right:7px; }
+  .device-name { font-size:12px; }
+  #toggle-metrics { flex:none; width:auto; gap:4px; height:32px; padding:0 6px; font-size:12px; border-radius:6px; }
+  #toggle-metrics[aria-expanded=true] { color:var(--accent); background:var(--active); }
+  #toggle-metrics svg { display:block; width:16px; }
+  #toggle-metrics span { display:inline; }
+  .content { padding:5px 6px 6px; }
   .sessions-panel { container-type:normal; }
   .device-actions { gap:5px; }
   .device-header .device-actions button { height:31px; }
-  #toggle-metrics { width:27px; }
-  #toggle-metrics svg { display:block; }
-  .device-list { padding:6px 0; }
-  .device-item { height:33px; }
-  .terminal-toolbar { gap:0; }
+  .compact .device-header { display:none; }
+  .compact .work-area { min-height:245px; }
+  .compact .sessions-panel { flex-direction:row; align-items:center; }
+  .compact .session-list { flex:1; min-width:0; gap:5px; padding:4px; }
+  .compact .session-header { order:1; padding:0 4px; height:32px; gap:3px; border-left:1px solid var(--line); }
+  .compact .session-header :is(strong,.count),.compact .session-header>svg,.compact .session-meta { display:none; }
+  .compact #refresh-sessions { width:30px; height:32px; }
+  .compact #add-session { order:1; gap:2px; width:auto; height:30px; padding:0 7px; font-size:12px; background:var(--active); }
+  .compact #add-session span { display:inline; }
+  .compact .session-item { min-width:90px; max-width:180px; height:32px; gap:4px; padding-inline:4px; }
+  .compact .session-open { height:100%; padding:0; }
+  .compact .session-text strong { font-size:12px; }
+  .compact .start-workspace { height:32px; }
+  .compact .empty-list { padding:7px; white-space:nowrap; }
+  .terminal-toolbar { height:36px; gap:0; }
   #add-shell { margin-left:2px; }
   .terminal-toolbar .icon-button { width:29px; }
   .terminal-tab { max-width:125px; }
@@ -507,7 +529,7 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 @container (max-width:205px) { .session-header>svg { display:none; } }
 @container (max-width:185px) { .session-header strong span { display:none; } }
 @container (max-width:170px) { .session-meta { overflow:hidden; white-space:nowrap; } .session-meta .attached { font-size:0; } }
-@media(max-width:680px) {
+@media(max-width:680px), (pointer:coarse) and (max-height:500px) {
   .session-item.drop-before { box-shadow:inset 2px 0 var(--accent); }
   .session-item.drop-after { box-shadow:inset -2px 0 var(--accent); }
   .session-item { min-width:142px; }
