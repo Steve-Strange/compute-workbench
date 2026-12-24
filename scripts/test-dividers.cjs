@@ -166,7 +166,7 @@ test('tmux pane resizing, cross-page copying, shared tab order and touch scrolli
   await tabs.nth(1).click({button:'middle'});
   await other.waitForFunction(() => document.querySelectorAll('.terminal-tab').length === 1);
   tmux('has-session','-t','=test');
-  assert.equal(await page.locator('#touch-pages').isVisible(),false);
+  assert.equal(await page.locator('#touch-pages').isVisible(),true);
 
   tmux('new-session','-d','-s','mobile','seq -f "row-%04g" 1 800; exec sleep 60');
   const phone = await browser.newPage({isMobile:true,hasTouch:true,viewport:{width:393,height:852}});
@@ -206,6 +206,10 @@ test('tmux pane resizing, cross-page copying, shared tab order and touch scrolli
     const rows = document.querySelector('.xterm-rows')?.textContent;
     return Number(rows?.match(/row-(\d+)/)?.[1]) <= first - 20;
   }, firstVisible);
+  await phone.tap('#page-up');
+  await waitForHistory();
+  await phone.tap('#page-down');
+  await waitForBottom();
   await swipe(120,10);
   await waitForHistory();
   assert.equal(await phone.evaluate(() => visualViewport.scale),1);

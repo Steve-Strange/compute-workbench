@@ -1151,7 +1151,10 @@ function capturePaneSnapshot(xterm, region) {
     let hasBadge = false;
     // tmux overlays [pos/total] (optionally prefixed with HH:MM:SS) in mode-style
     // at the top-right corner of a pane in copy-mode. Read its offset and strip it.
-    if (i === 0 && line?.getCell(right, cell) && !cell.isAttributeDefault() && cells[width - 1] === ']') {
+    // A tmux pane-border-status line can occupy the first row. In that layout
+    // copy-mode's position badge is rendered on the next row, so inspect the
+    // small header area instead of assuming it is always row zero.
+    if (i <= 2 && line?.getCell(right, cell) && !cell.isAttributeDefault() && cells[width - 1] === ']') {
       const fg = cell.getFgColor(), fgMode = cell.getFgColorMode();
       const bg = cell.getBgColor(), bgMode = cell.getBgColorMode(), inv = cell.isInverse();
       let b = width - 1;
@@ -1707,6 +1710,26 @@ function scrollTouchTerminal(t, screen, point, steps) {
 function pageTerminal(direction) {
   const t = state.terminals.get(state.activeTerminal);
   if (!t || t.ended) return;
+  // A full-screen client such as Codex can consume wheel reports itself.
+  // The footer buttons are explicit tmux history controls, so enter
+  // copy-mode through the attached client's prefix and send one page key.
+  if (t.session) {
+    const prefix = t.pageCopyMode ? '' : '\x02[';
+    t.pageCopyMode = true;
+    send({type:'terminal_input', terminal_id:t.id,
+      data:prefix + (direction < 0 ? '\x1b[5~' : '\x1b[6~')});
+    clearTimeout(t.pageModeTimer);
+    if (direction > 0) {
+      t.pageModeTimer = setTimeout(() => {
+        const snap = capturePaneSnapshot(t.xterm, null);
+        if (t.pageCopyMode && snap.copyMode?.pos === 0) {
+          t.pageCopyMode = false;
+          send({type:'terminal_input', terminal_id:t.id, data:'q'});
+        }
+      }, 420);
+    }
+    return;
+  }
   const screen = t.outputNode.querySelector('.xterm-screen');
   const rect = screen.getBoundingClientRect();
   const {cols, rows, buffer, modes} = t.xterm;
@@ -2118,6 +2141,7 @@ function openTerminal(mode, session = '') {
   scheduleTmuxResizeUpdate(t);
   send({ type: 'terminal_open', device_id: deviceID, terminal_id: id, mode, session, rows: xterm.rows, cols: xterm.cols });
   xterm.onData((data) => {
+    if (t.pageCopyMode && (data === 'q' || data === '\x1b')) t.pageCopyMode = false;
     if (!t.ended) send({ type: 'terminal_input', terminal_id: id, data });
   });
   xterm.onResize(({ cols, rows }) => {
@@ -2282,9 +2306,9 @@ function renderTabs() {
   const active = state.terminals.get(state.activeTerminal);
   updateTmuxResizeHandles();
   $('touch-pages').classList.toggle('hidden', !active || active.ended);
-  $('terminal-hint').textContent = !active ? '' : active.ended ? '请重新选择工作区或打开新终端'
-    : active.session ? '关闭标签保留会话' : '临时终端，断开后结束';
-  $('terminal-info').textContent = active ? (active.ended ? '会话已结束' : active.session ? 'tmux' : 'Shell') : '等待选择会话';
+  $('terminal-info').textContent = active
+    ? active.ended ? '会话已结束' : active.session ? 'tmux · ' + active.session : 'Shell'
+    : '等待选择会话';
   const local = [...state.terminals.values()];
   const visible = sharedTabs.map(tab=>local.find(t=>sameTab(t,tab)) || tab);
   const shared = [...visible];

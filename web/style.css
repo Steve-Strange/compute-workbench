@@ -233,7 +233,11 @@ summary { cursor:pointer; }
 .footer-host svg { width:14px; color:var(--accent); }
 #terminal-info { padding-left:13px; border-left:1px solid var(--line); }
 #last-update { margin-left:auto; }
-#touch-pages { display:none; }
+#touch-pages { display:flex; align-self:stretch; flex:none; }
+#touch-pages button { padding:0 9px; gap:5px; font-size:12px; color:var(--sub); border-left:1px solid var(--line); touch-action:manipulation; }
+#touch-pages button:active { background:var(--active); color:var(--accent); }
+#touch-pages svg { width:14px; }
+#page-down svg { transform:rotate(180deg); }
 #monitor { flex:1; min-height:300px; overflow:auto; }
 .section-title { gap:9px; padding:4px 0 14px; font-weight:600; }
 .section-title small { margin-left:auto; font-weight:400; }
@@ -431,17 +435,11 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 #font-size-control { margin-left:auto; }
 #copy-status { position:absolute; inset:49px 10px auto auto; padding:6px 12px; background:var(--raised); border:1px solid var(--line); box-shadow:0 3px 12px #02071144; border-radius:7px; z-index:4; font-size:12px; color:var(--text); pointer-events:none; }
 #copy-status:empty { display:none; }
-#terminal-hint { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #last-update { flex:none; }
 #terminal-stack .xterm .xterm-screen { cursor:text; }
 @media (any-pointer:coarse) {
   /* A touch stays on its original target. xterm replaces row text on every scroll. */
   #terminal-stack .xterm-rows { pointer-events:none; }
-  #touch-pages { display:flex; align-self:stretch; flex:none; }
-  #touch-pages button { padding:0 10px; gap:4px; font-size:12px; color:var(--sub); border-left:1px solid var(--line); touch-action:manipulation; }
-  #touch-pages button:active { background:var(--active); color:var(--accent); }
-  #touch-pages svg { width:14px; }
-  #page-down svg { transform:rotate(180deg); }
   .terminal-footer { padding-right:0; }
   .footer-host { min-width:0; }
   #footer-host { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
@@ -470,7 +468,6 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
   .device-item .count { min-width:16px; padding-inline:3px; }
 }
 @container (max-width:565px) {
-  #terminal-hint { display:none; }
   #font-size-label { display:none; }
   #font-size-control { border:0; }
   .terminal-tabs { flex-shrink:1; }
