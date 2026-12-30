@@ -437,6 +437,8 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 #copy-status:empty { display:none; }
 #last-update { flex:none; }
 #terminal-stack .xterm .xterm-screen { cursor:text; }
+#terminal-stack .xterm .xterm-screen.cwb-link-ready,
+#terminal-stack .xterm .xterm-screen.cwb-link-ready * { cursor:pointer; }
 @media (any-pointer:coarse) {
   /* A touch stays on its original target. xterm replaces row text on every scroll. */
   #terminal-stack .xterm-rows { pointer-events:none; }
@@ -446,6 +448,11 @@ body:has(.resizing),body:has(.being-moved) { user-select:none; -webkit-user-sele
 }
 #terminal-stack .cwb-selection { position:absolute; inset:0; z-index:3; pointer-events:none; overflow:hidden; }
 #terminal-stack .cwb-selection div { position:absolute; background:#4d9de04f; }
+#terminal-stack .cwb-link-layer { position:absolute; inset:0; z-index:4; pointer-events:none; overflow:hidden; }
+#terminal-stack .cwb-link-layer div { position:absolute; height:1.5px; background:var(--accent); opacity:.95; border-radius:1px; }
+.cwb-link-tip { position:absolute; z-index:6; pointer-events:none; max-width:min(460px, calc(100% - 16px)); padding:5px 9px; border-radius:7px; background:var(--raised); border:1px solid var(--line); box-shadow:0 6px 20px #0207115c; font-size:12px; line-height:1.35; color:var(--text); display:flex; flex-direction:column; gap:2px; }
+.cwb-link-tip strong { font-size:11px; font-weight:600; color:var(--accent); }
+.cwb-link-tip span { font-family:ui-monospace, SFMono-Regular, Consolas, monospace; font-size:11.5px; color:var(--sub); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #manual-copy { padding:20px; }
 #manual-copy textarea { padding:10px; width:100%; height:160px; background:var(--field); color:var(--text); margin:12px 0; border-radius:6px; }
 #manual-copy button { float:right; margin-left:8px; }

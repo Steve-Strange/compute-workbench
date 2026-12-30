@@ -143,6 +143,7 @@ function setTerminalFontSize(size) {
     if (terminal.outputNode.isConnected) {
       terminal.fit.fit();
       renderTerminalSelection(terminal);
+      refreshTerminalLinkHover(terminal, true);
       scheduleTmuxResizeUpdate(terminal);
     }
   }
@@ -888,6 +889,7 @@ function focusTerminal() {
 
 function showTerminal(terminal, reveal = true) {
   stopTmuxDrag?.();
+  clearTerminalLinkHover();
   resumeTab = null;
   try {
     if (terminal?.session) sessionStorage.setItem('cwb-active-tab',JSON.stringify({deviceID:terminal.deviceID,session:terminal.session}));
@@ -1598,6 +1600,7 @@ function updateSelectionAutoScroll(t, point) {
 }
 function onTerminalWriteParsed(t) {
   scheduleTmuxResizeUpdate(t);
+  if (t.hoveredLink) refreshTerminalLinkHover(t, true);
   const sel = t.sel;
   if (!sel?.active) return;
   if (!sel.alt) {
@@ -1809,13 +1812,371 @@ function bindTerminalTouch(t) {
   outputNode.addEventListener('touchcancel', finish, true);
 }
 
+const terminalLinkModifierState = { ctrl: false, meta: false, alt: false, shift: false };
+const terminalUrlPattern = /https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&()*+,;=%]+/gi;
+const terminalUrlCharPattern = /^[A-Za-z0-9\-._~:/?#[\]@!$&()*+,;=%]$/;
+const terminalUrlTrailingTrim = new Set(['.', ',', ';', ':', '!', '?']);
+let terminalLinkTooltip = null;
+
+function isLinkModifierEvent(event) {
+  if (!event || event.altKey || event.shiftKey) return false;
+  return macKeyboard ? Boolean(event.metaKey || event.ctrlKey) : Boolean(event.ctrlKey && !event.metaKey);
+}
+function isLinkModifierHeld() {
+  return !terminalLinkModifierState.alt && !terminalLinkModifierState.shift && (
+    macKeyboard
+      ? (terminalLinkModifierState.meta || terminalLinkModifierState.ctrl)
+      : (terminalLinkModifierState.ctrl && !terminalLinkModifierState.meta)
+  );
+}
+function syncLinkModifierFromEvent(event, keyPhase = '') {
+  if (!event) return;
+  terminalLinkModifierState.ctrl = Boolean(event.ctrlKey);
+  terminalLinkModifierState.meta = Boolean(event.metaKey);
+  terminalLinkModifierState.alt = Boolean(event.altKey);
+  terminalLinkModifierState.shift = Boolean(event.shiftKey);
+  if (keyPhase === 'down') {
+    if (event.key === 'Control') terminalLinkModifierState.ctrl = true;
+    else if (event.key === 'Meta') terminalLinkModifierState.meta = true;
+    else if (event.key === 'Alt') terminalLinkModifierState.alt = true;
+    else if (event.key === 'Shift') terminalLinkModifierState.shift = true;
+  } else if (keyPhase === 'up') {
+    if (event.key === 'Control') terminalLinkModifierState.ctrl = false;
+    else if (event.key === 'Meta') terminalLinkModifierState.meta = false;
+    else if (event.key === 'Alt') terminalLinkModifierState.alt = false;
+    else if (event.key === 'Shift') terminalLinkModifierState.shift = false;
+  }
+}
+function resetLinkModifierState() {
+  terminalLinkModifierState.ctrl = false;
+  terminalLinkModifierState.meta = false;
+  terminalLinkModifierState.alt = false;
+  terminalLinkModifierState.shift = false;
+}
+function normalizeTerminalLinkUrl(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4096) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+    if (!parsed.hostname || parsed.hostname === '.') return '';
+    return parsed.href;
+  } catch {
+    return '';
+  }
+}
+function trimTerminalUrlMatch(raw) {
+  let end = raw.length;
+  while (end > 0) {
+    const ch = raw[end - 1];
+    if (terminalUrlTrailingTrim.has(ch)) {
+      end--;
+      continue;
+    }
+    if (ch === ')' || ch === ']') {
+      const open = ch === ')' ? '(' : '[';
+      let opens = 0, closes = 0;
+      for (let i = 0; i < end; i++) {
+        if (raw[i] === open) opens++;
+        else if (raw[i] === ch) closes++;
+      }
+      if (closes > opens) {
+        end--;
+        continue;
+      }
+    }
+    break;
+  }
+  return raw.slice(0, end);
+}
+function openTerminalLink(rawUrl) {
+  const url = normalizeTerminalLinkUrl(rawUrl);
+  if (!url) return false;
+  window.open(url, '_blank', 'noopener,noreferrer');
+  return true;
+}
+function oscLinkAt(t, origin, minCol, maxCol, minBufY, maxBufY) {
+  const xterm = t.xterm;
+  const buffer = xterm.buffer.active;
+  const service = xterm._core?._oscLinkService;
+  if (!service?.getLinkData) return null;
+  const originBufY = buffer.viewportY + origin.row;
+  const originLine = buffer.getLine(originBufY);
+  if (!originLine) return null;
+  const cell = buffer.getNullCell();
+  let col = origin.column;
+  if (!originLine.getCell(col, cell)) return null;
+  if (cell.getWidth() === 0 && col > minCol) {
+    col--;
+    if (!originLine.getCell(col, cell)) return null;
+  }
+  const urlId = cell.extended?.urlId || 0;
+  if (!urlId) return null;
+  const url = normalizeTerminalLinkUrl(service.getLinkData(urlId)?.uri);
+  if (!url) return null;
+
+  const matchesUrlId = (line, c) => {
+    if (!line || !line.getCell(c, cell)) return false;
+    if (cell.getWidth() === 0) return c > minCol && line.getCell(c - 1, cell) && (cell.extended?.urlId || 0) === urlId;
+    return (cell.extended?.urlId || 0) === urlId;
+  };
+  const scanRowRange = (bufY, seedCol) => {
+    const line = buffer.getLine(bufY);
+    if (!line || !matchesUrlId(line, seedCol)) return null;
+    let start = seedCol;
+    while (start > minCol && matchesUrlId(line, start - 1)) start--;
+    let end = seedCol + 1;
+    while (end <= maxCol && matchesUrlId(line, end)) end++;
+    return { bufY, startCol: start, endCol: end };
+  };
+  const originSpan = scanRowRange(originBufY, col);
+  if (!originSpan) return null;
+  const spans = [originSpan];
+  for (let y = originBufY - 1; y >= minBufY && originBufY - y <= 8; y--) {
+    if (spans[0].startCol !== minCol) break;
+    const span = scanRowRange(y, maxCol);
+    if (!span || span.endCol !== maxCol + 1) break;
+    spans.unshift(span);
+  }
+  for (let y = originBufY + 1; y <= maxBufY && y - originBufY <= 8; y++) {
+    if (spans[spans.length - 1].endCol !== maxCol + 1) break;
+    const span = scanRowRange(y, minCol);
+    if (!span || span.startCol !== minCol) break;
+    spans.push(span);
+  }
+  const viewportY = buffer.viewportY;
+  const segments = spans
+    .filter((s) => s.bufY >= viewportY && s.bufY < viewportY + xterm.rows)
+    .map((s) => ({ row: s.bufY - viewportY, startCol: s.startCol, endCol: s.endCol }));
+  return segments.length ? { url, segments, osc: true } : null;
+}
+function terminalLinkAt(t, origin) {
+  if (!t?.xterm || !origin) return null;
+  const xterm = t.xterm;
+  const buffer = xterm.buffer.active;
+  const alt = buffer.type === 'alternate';
+  const region = alt ? tmuxSelectionRegion(t, origin) : null;
+  const minCol = region ? region.left : 0;
+  const maxCol = region ? region.right : xterm.cols - 1;
+  if (origin.column < minCol || origin.column > maxCol) return null;
+  const minBufY = region ? buffer.viewportY + region.top : 0;
+  const maxBufY = region ? buffer.viewportY + region.bottom : Math.max(0, buffer.length - 1);
+  const originBufY = buffer.viewportY + origin.row;
+  if (originBufY < minBufY || originBufY > maxBufY) return null;
+
+  const oscLink = oscLinkAt(t, origin, minCol, maxCol, minBufY, maxBufY);
+  if (oscLink) return oscLink;
+
+  const cell = buffer.getNullCell();
+  const isUrlCellAt = (bufY, c) => {
+    const line = buffer.getLine(bufY);
+    if (!line || !line.getCell(c, cell) || cell.getWidth() !== 1) return false;
+    const ch = cell.getChars();
+    return ch.length === 1 && terminalUrlCharPattern.test(ch);
+  };
+  const fullWidth = minCol === 0 && maxCol === xterm.cols - 1;
+  let startBufY = originBufY;
+  while (startBufY > minBufY && originBufY - startBufY < 8) {
+    const curLine = buffer.getLine(startBufY);
+    if (!curLine) break;
+    const wrapped = fullWidth && curLine.isWrapped;
+    const continued = (alt || Boolean(region)) && isUrlCellAt(startBufY, minCol) && isUrlCellAt(startBufY - 1, maxCol);
+    if (!wrapped && !continued) break;
+    startBufY--;
+  }
+  let endBufY = originBufY;
+  while (endBufY < maxBufY && endBufY - originBufY < 8) {
+    const nextLine = buffer.getLine(endBufY + 1);
+    if (!nextLine) break;
+    const wrapped = fullWidth && nextLine.isWrapped;
+    const continued = (alt || Boolean(region)) && isUrlCellAt(endBufY, maxCol) && isUrlCellAt(endBufY + 1, minCol);
+    if (!wrapped && !continued) break;
+    endBufY++;
+  }
+
+  let text = '';
+  const posMap = [];
+  for (let y = startBufY; y <= endBufY; y++) {
+    const line = buffer.getLine(y);
+    if (!line) break;
+    for (let c = minCol; c <= maxCol; ) {
+      if (!line.getCell(c, cell)) {
+        text += ' ';
+        posMap.push({ bufY: y, col: c, width: 1 });
+        c++;
+        continue;
+      }
+      const width = cell.getWidth();
+      if (width === 0) {
+        c++;
+        continue;
+      }
+      const ch = cell.getChars() || ' ';
+      for (let k = 0; k < ch.length; k++) posMap.push({ bufY: y, col: c, width });
+      text += ch;
+      c += width;
+    }
+  }
+
+  terminalUrlPattern.lastIndex = 0;
+  let match;
+  while ((match = terminalUrlPattern.exec(text)) !== null) {
+    const candidate = trimTerminalUrlMatch(match[0]);
+    if (!candidate) continue;
+    const matchStart = match.index;
+    const matchEnd = matchStart + candidate.length;
+    let hit = false;
+    for (let i = matchStart; i < matchEnd; i++) {
+      const p = posMap[i];
+      if (p.bufY === originBufY && origin.column >= p.col && origin.column < p.col + p.width) {
+        hit = true;
+        break;
+      }
+    }
+    if (!hit) continue;
+    const url = normalizeTerminalLinkUrl(candidate);
+    if (!url) continue;
+    const byRow = new Map();
+    const viewportY = buffer.viewportY;
+    for (let i = matchStart; i < matchEnd; i++) {
+      const p = posMap[i];
+      const vr = p.bufY - viewportY;
+      if (vr < 0 || vr >= xterm.rows) continue;
+      const seg = byRow.get(vr);
+      if (!seg) byRow.set(vr, { row: vr, startCol: p.col, endCol: p.col + p.width });
+      else {
+        seg.startCol = Math.min(seg.startCol, p.col);
+        seg.endCol = Math.max(seg.endCol, p.col + p.width);
+      }
+    }
+    const segments = [...byRow.values()].sort((a, b) => a.row - b.row);
+    if (segments.length) return { url, segments, osc: false };
+  }
+  return null;
+}
+function ensureTerminalLinkTooltip() {
+  if (terminalLinkTooltip && terminalLinkTooltip.isConnected) return terminalLinkTooltip;
+  const panel = terminalStack.parentElement;
+  if (!panel) return null;
+  terminalLinkTooltip = element('div', 'cwb-link-tip hidden');
+  terminalLinkTooltip.setAttribute('aria-hidden', 'true');
+  panel.append(terminalLinkTooltip);
+  return terminalLinkTooltip;
+}
+function clearTerminalLinkHover(t = null) {
+  const targets = t ? [t] : [...state.terminals.values()];
+  for (const term of targets) {
+    if (!term) continue;
+    term.hoveredLink = null;
+    term.hoveredLinkCell = null;
+    if (term.linkLayer) term.linkLayer.replaceChildren();
+    const screen = term.screenEl?.isConnected ? term.screenEl : term.outputNode?.querySelector('.xterm-screen');
+    screen?.classList.remove('cwb-link-ready');
+  }
+  if (!t || t.id === state.activeTerminal) {
+    terminalLinkTooltip?.classList.add('hidden');
+  }
+}
+function renderTerminalLinkHover(t, link, pointer) {
+  const screen = t.screenEl?.isConnected ? t.screenEl : (t.screenEl = t.outputNode.querySelector('.xterm-screen'));
+  if (!screen || !t.linkLayer || !link?.segments?.length) {
+    clearTerminalLinkHover(t);
+    return;
+  }
+  const rect = screen.getBoundingClientRect();
+  if (!rect.width || !rect.height || !t.xterm.cols || !t.xterm.rows) {
+    clearTerminalLinkHover(t);
+    return;
+  }
+  const cellW = rect.width / t.xterm.cols;
+  const cellH = rect.height / t.xterm.rows;
+  const frag = document.createDocumentFragment();
+  for (const seg of link.segments) {
+    const bar = document.createElement('div');
+    bar.style.left = (seg.startCol * cellW) + 'px';
+    bar.style.top = ((seg.row + 1) * cellH - 2) + 'px';
+    bar.style.width = Math.max(2, (seg.endCol - seg.startCol) * cellW) + 'px';
+    frag.append(bar);
+  }
+  t.linkLayer.replaceChildren(frag);
+  screen.classList.add('cwb-link-ready');
+
+  const tip = ensureTerminalLinkTooltip();
+  if (!tip) return;
+  const hint = macKeyboard ? '⌘ / Ctrl + 点击打开' : 'Ctrl + 点击打开';
+  tip.replaceChildren(element('strong', '', hint), element('span', '', link.url));
+  tip.classList.remove('hidden');
+
+  const panelRect = tip.parentElement.getBoundingClientRect();
+  const anchorSeg = link.segments[0];
+  const lastSeg = link.segments[link.segments.length - 1];
+  const anchorX = pointer ? pointer.clientX : (rect.left + anchorSeg.startCol * cellW);
+  const topEdge = rect.top + anchorSeg.row * cellH;
+  const bottomEdge = rect.top + (lastSeg.row + 1) * cellH;
+  const tipRect = tip.getBoundingClientRect();
+  const pad = 8;
+  const left = Math.max(pad, Math.min(panelRect.width - tipRect.width - pad, anchorX - panelRect.left));
+  const preferTop = topEdge - panelRect.top - tipRect.height - 6;
+  const fallbackBottom = bottomEdge - panelRect.top + 6;
+  const top = preferTop >= 44
+    ? preferTop
+    : Math.min(panelRect.height - tipRect.height - 30, fallbackBottom);
+  tip.style.left = Math.round(left) + 'px';
+  tip.style.top = Math.round(Math.max(4, top)) + 'px';
+}
+function refreshTerminalLinkHover(t = state.terminals.get(state.activeTerminal), force = false) {
+  if (!t || t.id !== state.activeTerminal || !t.outputNode?.isConnected || t.sel?.dragging || !t.lastHoverPointer || !isLinkModifierHeld()) {
+    if (t) clearTerminalLinkHover(t);
+    else clearTerminalLinkHover();
+    return;
+  }
+  const screen = t.screenEl?.isConnected ? t.screenEl : (t.screenEl = t.outputNode.querySelector('.xterm-screen'));
+  if (!screen) return clearTerminalLinkHover(t);
+  const rect = screen.getBoundingClientRect();
+  const { clientX, clientY } = t.lastHoverPointer;
+  if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+    return clearTerminalLinkHover(t);
+  }
+  const origin = cellFromPointer(t, t.lastHoverPointer);
+  if (!origin) return clearTerminalLinkHover(t);
+  if (!force && t.hoveredLinkCell && t.hoveredLinkCell.column === origin.column && t.hoveredLinkCell.row === origin.row) {
+    return;
+  }
+  t.hoveredLinkCell = origin;
+  const link = terminalLinkAt(t, origin);
+  if (!link) return clearTerminalLinkHover(t);
+  t.hoveredLink = link;
+  renderTerminalLinkHover(t, link, t.lastHoverPointer);
+}
+window.addEventListener('keydown', (event) => {
+  syncLinkModifierFromEvent(event, 'down');
+  refreshTerminalLinkHover(state.terminals.get(state.activeTerminal), true);
+}, true);
+window.addEventListener('keyup', (event) => {
+  syncLinkModifierFromEvent(event, 'up');
+  refreshTerminalLinkHover(state.terminals.get(state.activeTerminal), true);
+}, true);
+window.addEventListener('blur', () => {
+  resetLinkModifierState();
+  clearTerminalLinkHover();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    resetLinkModifierState();
+    clearTerminalLinkHover();
+  }
+});
+
 function bindTerminalClipboard(t) {
   const {xterm, outputNode} = t;
   const screenEl = outputNode.querySelector('.xterm-screen');
   if (screenEl) {
     t.selectionLayer = element('div', 'cwb-selection');
     t.selectionLayer.setAttribute('aria-hidden', 'true');
-    screenEl.append(t.selectionLayer);
+    t.linkLayer = element('div', 'cwb-link-layer');
+    t.linkLayer.setAttribute('aria-hidden', 'true');
+    screenEl.append(t.selectionLayer, t.linkLayer);
   }
   t.sel = {
     active: false, dragging: false, mode: 'char', alt: false, region: null,
@@ -1829,6 +2190,7 @@ function bindTerminalClipboard(t) {
   };
   xterm.onScroll(() => {
     if (t.sel?.active && !t.sel.alt) renderTerminalSelection(t);
+    if (t.hoveredLink) refreshTerminalLinkHover(t, true);
   });
   xterm._core?._bufferService?.buffers?.normal?.lines?.onTrim?.((amount) => {
     const sel = t.sel;
@@ -1905,6 +2267,23 @@ function bindTerminalClipboard(t) {
     sel.trackWheelUntil = performance.now() + 450;
   }, {capture:true, passive:true});
 
+  outputNode.addEventListener('mousemove', (event) => {
+    const screen = event.target.closest('.xterm-screen');
+    if (!screen) {
+      t.lastHoverPointer = null;
+      if (t.hoveredLink) clearTerminalLinkHover(t);
+      return;
+    }
+    t.lastHoverPointer = { clientX: event.clientX, clientY: event.clientY };
+    syncLinkModifierFromEvent(event);
+    if (isLinkModifierHeld()) refreshTerminalLinkHover(t, false);
+    else if (t.hoveredLink) clearTerminalLinkHover(t);
+  });
+  outputNode.addEventListener('mouseleave', () => {
+    t.lastHoverPointer = null;
+    if (t.hoveredLink) clearTerminalLinkHover(t);
+  });
+
   outputNode.addEventListener('mousedown', (event) => {
     if (!event.isTrusted || event.button !== 0) return;
     const screen = event.target.closest('.xterm-screen');
@@ -1920,6 +2299,69 @@ function bindTerminalClipboard(t) {
         bubbles:true, cancelable:true, view:window, button:0, buttons,
         detail:e.detail || 1, clientX:e.clientX, clientY:e.clientY,
       }));
+    }
+    const linkMod = isLinkModifierEvent(event);
+    const linkOrigin = (linkMod && event.detail === 1) ? cellFromPointer(t, event) : null;
+    const hitLink = linkOrigin ? terminalLinkAt(t, linkOrigin) : null;
+    if (hitLink) {
+      event.preventDefault();
+      event.stopPropagation();
+      xterm.focus();
+      const startX = event.clientX, startY = event.clientY;
+      const dragThreshold = passDrag ? 4 : 6;
+      let forwarded = false;
+      const cleanup = () => gesture.abort();
+      const forwardToPassDrag = (moveEvent) => {
+        if (forwarded) return;
+        forwarded = true;
+        clearTerminalLinkHover(t);
+        clearTerminalSelection(t);
+        replay('mousedown', event, 1);
+        replay('mousemove', moveEvent, moveEvent.buttons);
+      };
+      window.addEventListener('mousemove', (move) => {
+        if (!move.isTrusted) return;
+        if (forwarded) {
+          move.preventDefault();
+          move.stopPropagation();
+          replay('mousemove', move, move.buttons);
+          return;
+        }
+        if ((move.buttons & 1) === 0) {
+          cleanup();
+          return;
+        }
+        if (Math.hypot(move.clientX - startX, move.clientY - startY) < dragThreshold) return;
+        if (passDrag) forwardToPassDrag(move);
+        else cleanup();
+      }, opts);
+      window.addEventListener('mouseup', (up) => {
+        if (!up.isTrusted || up.button !== 0) return;
+        up.preventDefault();
+        up.stopPropagation();
+        cleanup();
+        if (forwarded) {
+          replay('mouseup', up, 0);
+          return;
+        }
+        const dist = Math.hypot(up.clientX - startX, up.clientY - startY);
+        const upOrigin = cellFromPointer(t, up);
+        const upLink = upOrigin ? terminalLinkAt(t, upOrigin) : null;
+        if (dist < dragThreshold || upLink?.url === hitLink.url) {
+          openTerminalLink(hitLink.url);
+        }
+      }, opts);
+      if (macKeyboard && event.ctrlKey) {
+        window.addEventListener('contextmenu', (cm) => {
+          cm.preventDefault();
+          cm.stopPropagation();
+        }, opts);
+      } else {
+        window.addEventListener('contextmenu', cleanup, opts);
+      }
+      window.addEventListener('blur', cleanup, opts);
+      window.addEventListener('pointercancel', cleanup, opts);
+      return;
     }
     if (passDrag) {
       // Consume the modifier locally. tmux binds resize to an unmodified drag.
@@ -1957,6 +2399,7 @@ function bindTerminalClipboard(t) {
     function beginSelection(currentEvent) {
       if (started) return;
       started = true;
+      clearTerminalLinkHover(t);
       stopSelectionAutoScroll(sel);
       sel.lastPointer = {clientX:currentEvent.clientX, clientY:currentEvent.clientY};
       if (extendExisting) {
@@ -2119,6 +2562,11 @@ function openTerminal(mode, session = '') {
     fontFamily: 'Cascadia Code, SFMono-Regular, Consolas, monospace',
     fontSize: terminalFontSize, lineHeight: 1.12,
     theme: { background: '#0b1018', foreground: '#d4dfef', cursor: '#61e4bd', selectionBackground: '#284863' },
+    linkHandler: {
+      activate(event, text) {
+        if (isLinkModifierEvent(event)) openTerminalLink(text);
+      },
+    },
   });
   const fit = new FitAddon.FitAddon();
   xterm.loadAddon(fit);
@@ -2161,6 +2609,7 @@ new ResizeObserver(() => {
   if (terminal && terminal.outputNode.clientWidth) {
     terminal.fit.fit();
     renderTerminalSelection(terminal);
+    refreshTerminalLinkHover(terminal, true);
     scheduleTmuxResizeUpdate(terminal);
   }
 }).observe(terminalStack);
@@ -2183,6 +2632,7 @@ function closeTerminal(t, sync = true) {
   if (t.id === state.activeTerminal) stopTmuxDrag?.();
   if (sync && t.session) changeTab('tab_remove', t);
   if (t.saved) return;
+  clearTerminalLinkHover(t);
   clearTerminalSelection(t);
   clearTimeout(t.openTimer);
   clearTimeout(t.timeout);
